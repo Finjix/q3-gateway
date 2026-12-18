@@ -4,10 +4,14 @@
 
 ## 使用者
 
-1. 在公司网络中打开飞书工作台的「AI 小薯」或直接访问网页地址 `http://10.9.168.64:11451`。点击「飞书登录」，在飞书官方页面核对验证码并确认授权。弹窗被拦截时点击「打开飞书」。授权完成后回到原网页，首次使用需联系薯薯或蛋堡获取邀请码。同一飞书账号跨设备只需验证一次。
-2. 进入「我的密钥」，按设备分别创建 API Key，立即保存完整密钥。关闭弹窗后只保留摘要与首尾提示，遗失时应撤销并重新创建。
-3. 在「我的密钥」、创建成功弹窗或「接入指南」选择客户端。两个客户端共用同一个 HTTPS 地址，默认选中 Claude Desktop，复制其 Gateway base URL（例如 `https://10.9.168.64:11451`），首次使用这两个客户端前请按下方步骤核对并安装根证书。无需在飞书中安装证书。
-4. 使用命令行时切换至「Claude Code」，复制 ANTHROPIC_BASE_URL 和配置。将以下配置合并进用户目录的 `.claude/settings.json`，保留原有设置。把示例地址改成实际网关地址，替换密钥占位符。不要在地址后添加 `/v1`。
+1. 连上公司内网，在飞书工作台打开「AI 小薯」，或访问 [Q3 Gateway](http://10.9.168.64:11451)。点「飞书登录」，核对授权码并确认。首次登录向薯薯或蛋堡领取邀请码，输入一次即可。
+2. 点「我的密钥 → 创建密钥」，填一个名字，点「创建」。复制并保存完整的 `q3-` 密钥，关闭后无法再次查看。请勿把密钥发给其他人。
+3. 点「接入指南」，选择 [Windows 或 Mac 安装包](#安装证书)，每台电脑只装一次。Claude Desktop 和 Claude Code 共用这张证书。
+4. 使用桌面应用请看 [Claude Desktop 设置](#claude-desktop-设置)。使用终端请看下方的 Claude Code 设置。
+
+## Claude Code 设置
+
+在「接入指南」点「Claude Code」，复制配置，填入自己的密钥。将以下内容合并到用户目录下的 `.claude/settings.json`，保留原有设置。地址末尾不要加 `/v1`。
 
 ```json
 {
@@ -38,15 +42,24 @@ claude
 
 在「使用明细」点击请求时间可以看每笔用量、实际返回的模型和计费组成。客户端重试、工具调用和后台任务可能会产生额外请求。
 
-## 安装根证书和配置 Claude Desktop（Windows）
+## 安装证书
 
-飞书和浏览器使用 `http://10.9.168.64:11451`，Claude Desktop 和 Claude Code 共用 `https://10.9.168.64:11451`。同一端口按协议分流，无需本机转发。原有根证书、个人密钥、邀请码验证状态和用量记录继续有效。旧客户端配置只需更换地址。
+登录后，打开「接入指南」。只安装从可信来源获得、已核实的工具包，安装后整台电脑都会信任网关根证书。没有管理员权限或系统阻止运行时，请联系薯薯或蛋堡。
 
-1. 登录网关后在「接入指南 → Claude Desktop」下载 `Q3-Gateway-CA.cer`，或从管理员处取得。通过可信渠道向管理员核对启动窗口里的 SHA-256 指纹。在文件所在目录运行 `Get-FileHash .\Q3-Gateway-CA.cer -Algorithm SHA256`，比较时忽略冒号。
-2. 每台电脑首次使用时双击证书，点「安装证书」，选择「本地计算机」，允许管理员授权。选择「将所有的证书都放入下列存储」，浏览并选中「受信任的根证书颁发机构」，确认安装。该信任对整台电脑生效，请只安装核对过的证书。详见 [Claude Desktop 对私有 CA 的要求](https://claude.com/docs/third-party/claude-desktop/network-proxy)。
-3. 从系统托盘完全退出 Claude 并重新打开。进入第三方推理设置，选择 Gateway，使用 Static API key。Gateway base URL 填「接入指南」显示的 HTTPS 地址，例如 `https://10.9.168.64:11451`，不加 `/v1`。Gateway API key 填在「我的密钥」中创建的个人 Q3 Key，认证方式选 Bearer。点击 Test connection，成功后应用并重启。参见 [Claude Desktop 网关配置](https://claude.com/docs/third-party/claude-desktop/gateway)。
+| 系统 | 下载后怎么做 |
+| --- | --- |
+| Windows | 点「Windows 安装包」。右键 ZIP 文件，选「全部解压」。打开解压后的文件夹，双击 `Install.cmd`，在系统弹窗中点「是」。 |
+| Mac | 点「Mac 安装包」。双击 ZIP 文件解压，打开文件夹，双击 `Install.command`。按系统提示输入管理员密码。 |
 
-安装证书后可以在浏览器打开 `https://10.9.168.64:11451/health` 检查连接。若连接超时，检查当前内网 IP 和 HTTPS 端口的入站策略。若提示证书错误，请检查证书存储位置、指纹和系统时钟。停止使用时，管理员可在 `certlm.msc` 的「受信任的根证书颁发机构 → 证书」中按证书名称和指纹核实并移除对应的 Q3 Gateway LAN CA。
+看到「安装成功」或「已安装」后，完全退出 Claude 再打开。Windows 在右下角托盘退出，Mac 按 Command + Q。用命令行的同事重开终端。打开 [连接测试](https://10.9.168.64:11451/health)，没有证书警告且看到 `"ok":true` 就可以继续。
+
+工具会核对随包证书指纹。Windows 安装到「本地计算机 → 受信任的根证书颁发机构」，Mac 安装到「系统」钥匙串并限定 SSL 信任。手动安装可展开「手动下载与证书指纹」，通过可信渠道向管理员核对 SHA-256。停止使用时，请管理员在 Windows 的 `certlm.msc` 或 Mac 的「钥匙串访问 → 系统」中核实指纹后移除对应的 Q3 Gateway LAN CA。参见 [Claude Desktop 证书说明](https://claude.com/docs/third-party/claude-desktop/network-proxy)。
+
+## Claude Desktop 设置
+
+1. 打开 Claude 的第三方推理设置，在 Connection 里选 Gateway。
+2. Credential kind 选 Static API key，Gateway base URL 填 `https://10.9.168.64:11451`，末尾不加 `/v1`。Gateway API key 粘贴自己保存的完整密钥，Gateway auth scheme 选 Bearer。
+3. 点 Test connection，成功后点 Apply Changes 并重启。发一句「只回复 OK」试用。参见 [Claude Desktop 网关配置](https://claude.com/docs/third-party/claude-desktop/gateway)。
 
 ## 运行网关
 
@@ -71,7 +84,7 @@ claude
 
 本机使用「AI 小薯」应用，初始管理员为钟丰骏。应用凭证和企业配置独立保存在网关的本机配置中。无需启动 lark-agent。平台使用设备授权，登录时调用飞书的用户信息接口，仅在内存中临时使用飞书访问令牌，不持久化飞书凭证或请求离线权限。网页登录会话有效期为 24 小时。仅在飞书应用可用范围内、且属于指定企业的成员可登录。
 
-**证书管理**　首次启动自动生成专用根证书，有效期约 10 年。只分发 `data/client/Q3-Gateway-CA.cer`。签发私钥存放在 `data/tls/issuer.dat`，在 Windows 上由运行网关的账号通过 DPAPI 加密。严禁分发签发私钥或整个 data 目录。启动时按当前 IP 重新签发服务端证书，长期运行时自动续签。根证书未更换时，重启或变更 IP 无需重装证书，但 IP 变化后须更新客户端地址。迁移主机、变更 Windows 账号、根证书过期或私钥泄露时，先停止服务并妥善隔离旧的 `data/tls` 与 `data/client`，再启动生成新证书，客户端移除旧根并验证安装新根。
+**证书管理**　首次启动自动生成专用根证书，有效期约 10 年。「接入指南」为已通过验证的用户生成 Windows 和 Mac 安装包，每个包只含安装脚本和当前公开根证书 `data/client/Q3-Gateway-CA.cer`。请通过可信渠道提供安装包或其 SHA-256 校验值，包内校验无法防止 HTTP 下载的脚本和证书被同时替换。签发私钥存放在 `data/tls/issuer.dat`，在 Windows 上由运行网关的账号通过 DPAPI 加密。严禁分发签发私钥或整个 data 目录。启动时按当前 IP 重新签发服务端证书，长期运行时自动续签。根证书未更换时，重启或变更 IP 无需重装证书，但 IP 变化后须更新客户端地址。迁移主机、变更 Windows 账号、根证书过期或私钥泄露时，先停止服务并妥善隔离旧的 `data/tls` 与 `data/client`，再启动生成新证书，客户端移除旧根并验证安装新根。
 
 **内网访问**　飞书网页和管理操作使用 HTTP，仅限可信内网。HTTP 页面、会话 Cookie 和在线创建的个人密钥可能被截获或篡改。请通过可信渠道核对根证书指纹，勿将网关映射到公网。Claude 的 `/v1/` 模型接口仅接受 HTTPS，HTTP 请求会被拒绝。访问网关会校验来源 IP、Host 和 Origin。服务不会修改 Windows 证书库、防火墙或开机启动项。
 

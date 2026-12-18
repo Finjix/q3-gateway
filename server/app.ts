@@ -2,6 +2,7 @@ import Fastify, { type FastifyRequest } from 'fastify';
 import { readFileSync, readdirSync } from 'node:fs';
 import { dirname, extname, join } from 'node:path';
 import { caName, startGateway } from './https.js';
+import { buildInstaller, installers } from './installer.js';
 import { Readable } from 'node:stream';
 import { Store, hash, fail, keyName, identifier, type Row, type Viewer } from './store.js';
 import { allowed, type Config } from './config.js';
@@ -203,6 +204,18 @@ export function buildApp(c: Config, http: typeof fetch = fetch) {
       needsSetup: !!v.admin && !db.settings.upstream,
     };
   });
+  for (const platform of ['windows', 'mac'] as const) {
+    let installer: Buffer | undefined;
+    app.get('/api/desktop/' + platform + '.zip', async (req, reply) => {
+      user(req);
+      if (!tls) fail(404, 'HTTPS 未启用');
+      installer ??= buildInstaller(tls.ca, platform);
+      return reply
+        .type('application/zip')
+        .header('content-disposition', 'attachment; filename="' + installers[platform].name + '"')
+        .send(installer);
+    });
+  }
   app.get('/api/desktop/ca.cer', async (req, reply) => {
     user(req);
     if (!tls) fail(404, 'HTTPS 未启用');

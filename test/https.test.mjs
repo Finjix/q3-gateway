@@ -1,11 +1,14 @@
 import { test } from 'node:test';
 import assert from 'node:assert/strict';
+import { spawnSync } from 'node:child_process';
 import { mkdtempSync, readFileSync, rmSync, writeFileSync } from 'node:fs';
 import { join } from 'node:path';
 import { tmpdir } from 'node:os';
 import { request } from 'node:https';
 import { X509Certificate } from 'node:crypto';
+import { unzipSync, strFromU8 } from 'fflate';
 import { buildApp } from '../dist/server/app.js';
+import { buildInstaller, installers } from '../dist/server/installer.js';
 import { issueCertificate, caName } from '../dist/server/https.js';
 
 const temp = (t) => {
@@ -34,6 +37,40 @@ test('same CA survives reboot and IP changes, server keys rotate, no silent root
   writeFileSync(caFile, 'invalid');
   assert.throws(() => issueCertificate(dir, '10.9.168.65'), /不匹配/);
 });
+test(
+  'native installer --check validates the bundle without administrator access',
+  {
+    skip: !['win32', 'darwin'].includes(process.platform),
+  },
+  (t) => {
+    const dir = temp(t);
+    const { ca } = issueCertificate(dir, '127.0.0.1');
+    const win = process.platform === 'win32';
+    const platform = win ? 'windows' : 'mac';
+    const { entry } = installers[platform];
+    const files = unzipSync(buildInstaller(ca, platform));
+    writeFileSync(join(dir, entry), files[entry], { mode: 0o755 });
+    const check = () =>
+      spawnSync(win ? 'cmd.exe' : '/bin/sh', win ? ['/d', '/c', entry, '--check'] : [entry, '--check'], {
+        cwd: dir,
+        encoding: 'utf8',
+        windowsHide: true,
+        timeout: 10000,
+      });
+    const missing = check();
+    assert.equal(missing.status, 1);
+    assert.match(missing.stderr + missing.stdout, /解压/);
+    writeFileSync(join(dir, caName), 'wrong certificate');
+    const wrong = check();
+    assert.equal(wrong.status, 1);
+    assert.match(wrong.stderr + wrong.stdout, /不匹配/);
+    writeFileSync(join(dir, caName), files[caName]);
+    const good = check();
+    assert.equal(good.status, 0, good.stderr + good.stdout);
+    assert.match(good.stdout, /检查模式未安装证书/);
+  },
+);
+
 test('one port serves the HTTP workbench and HTTPS inference with separate origins and cookies', async (t) => {
   const dir = mkdtempSync(join(tmpdir(), 'q3-https-'));
   const c = {
@@ -100,11 +137,21 @@ test('one port serves the HTTP workbench and HTTPS inference with separate origi
   assert.equal((await send('/health', { origin: address })).status, 200);
   assert.equal((await send('/api/desktop/ca.cer')).status, 401);
   assert.equal((await send('/data/tls/issuer.dat')).status, 404);
+  const packages = [
+    ['windows', 'Q3-Gateway-Windows.zip', 'Install.cmd'],
+    ['mac', 'Q3-Gateway-Mac.zip', 'Install.command'],
+  ];
+  for (const [platform] of packages) {
+    assert.equal((await send('/api/desktop/' + platform + '.zip')).status, 401);
+  }
   const session = db.login({ tenant_key: c.tenant, open_id: 'admin', name: 'test' });
   const cookie = 'q3_sid=' + session;
   const secure = { cookie: '__Secure-' + cookie };
   const uid = db.session(session).id;
   assert.equal((await send('/api/desktop/ca.cer', secure)).status, 403);
+  for (const [platform] of packages) {
+    assert.equal((await send('/api/desktop/' + platform + '.zip', secure)).status, 403);
+  }
   db.activate(uid, c.inviteCode);
   assert.equal((await send('/api/desktop/ca.cer', { cookie })).status, 401);
   const portal = await (await fetch(insecure + '/api/me', { headers: { cookie } })).json();
@@ -114,6 +161,37 @@ test('one port serves the HTTP workbench and HTTPS inference with separate origi
   const downloaded = await send('/api/desktop/ca.cer', secure);
   assert.equal(downloaded.status, 200);
   assert.deepEqual(downloaded.data, ca.raw);
+  for (const [platform, filename, entry] of packages) {
+    const path = '/api/desktop/' + platform + '.zip';
+    const zip = await send(path, secure);
+    assert.equal(zip.status, 200);
+    assert.equal(zip.headers['content-type'], 'application/zip');
+    assert.equal(zip.headers['content-disposition'], 'attachment; filename="' + filename + '"');
+    const web = await fetch(insecure + path, { headers: { cookie } });
+    assert.equal(web.status, 200);
+    assert.deepEqual(Buffer.from(await web.arrayBuffer()), zip.data);
+    const files = unzipSync(zip.data);
+    assert.deepEqual(Object.keys(files).sort(), [entry, caName].sort());
+    assert.deepEqual(Buffer.from(files[caName]), ca.raw);
+    const script = strFromU8(files[entry]);
+    assert.ok(script.includes(fingerprint.replaceAll(':', '')));
+    assert.ok(!script.includes('PRIVATE KEY'));
+    if (platform === 'mac') {
+      const central = zip.data.indexOf(Buffer.from('504b0102', 'hex'));
+      assert.equal(zip.data[central + 5], 3);
+      assert.equal(zip.data.readUInt16LE(central + 40), 0o100755);
+      assert.ok(script.startsWith('#!/bin/sh\n'));
+      assert.ok(!script.includes('\r'));
+      assert.ok(
+        script.includes('add-trusted-cert -d -r trustRoot -p ssl -k /Library/Keychains/System.keychain'),
+      );
+    } else {
+      assert.ok(script.startsWith('@echo off\r\n'));
+      assert.ok(script.includes('Cert:\\LocalMachine\\Root'));
+      assert.ok(script.includes('-Verb RunAs'));
+      assert.ok(!script.includes('-ExecutionPolicy'));
+    }
+  }
   const me = JSON.parse((await send('/api/me', secure)).data);
   assert.equal(me.baseUrl, address);
   assert.equal(me.desktop.url, address);

@@ -855,14 +855,18 @@ tbody tr:hover {
 }
 .caDownload {
   display: flex;
-  align-items: baseline;
-  gap: 12px 20px;
+  align-items: center;
+  gap: 10px 12px;
   flex-wrap: wrap;
   margin: 16px 0;
 }
 .caDownload details {
   margin: 0;
   min-width: 0;
+}
+.caDownload details[open] {
+  flex-basis: 100%;
+  font-size: 13px;
 }
 .caDownload details summary {
   font-weight: 500;

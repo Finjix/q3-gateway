@@ -130,31 +130,48 @@ export function ClientAddress({ connection, children }: { connection: Connection
     </div>
   );
 }
-function DesktopGuide({ desktop }: { desktop: Desktop }) {
+function CertificateGuide({ desktop }: { desktop: Desktop }) {
   return (
     <>
       <h3>
         <ShieldCheck />
-        安装证书
+        安装证书 · 每台电脑一次
       </h3>
-      <p>向管理员核对 SHA-256 指纹后，双击证书，选择「安装证书 → 本地计算机 → 受信任的根证书颁发机构」。</p>
       <div className="caDownload">
-        <a className="btn" download href="/api/desktop/ca.cer">
+        <a className="btn primary" download href="/api/desktop/windows.zip">
           <Download size={16} />
-          下载根证书
+          Windows 安装包
+        </a>
+        <a className="btn primary" download href="/api/desktop/mac.zip">
+          <Download size={16} />
+          Mac 安装包
         </a>
         <details>
-          <summary>SHA-256 指纹</summary>
-          <code>{desktop.fingerprint}</code>
+          <summary>手动下载与证书指纹</summary>
+          <a download href="/api/desktop/ca.cer">
+            下载根证书
+          </a>
+          <code>SHA-256　{desktop.fingerprint}</code>
         </details>
       </div>
+      <p>
+        <strong>Windows</strong>　右键压缩包，选「全部解压」。双击 <code>Install.cmd</code>，弹窗点「是」。
+      </p>
+      <p>
+        <strong>Mac</strong>　双击压缩包解压。双击 <code>Install.command</code>，按提示输入管理员密码。
+      </p>
+      <p className="note">只安装来源可信的证书，整台电脑都会信任它。安装后完全退出并重开 Claude 或终端。</p>
+    </>
+  );
+}
+function DesktopGuide() {
+  return (
+    <>
       <h3>
         <Monitor />
         配置 Claude Desktop
       </h3>
-      <p>
-        从系统托盘退出并重启 Claude，在第三方推理设置中选择 Gateway。仅使用上方 HTTPS 地址，末尾不加 /v1。
-      </p>
+      <p>在第三方推理设置中选择 Gateway。复制上方 HTTPS 地址，末尾不加 /v1。</p>
       <dl className="gatewayFields">
         <dt>Credential kind</dt>
         <dd>Static API key</dd>
@@ -174,8 +191,9 @@ export function Guide({ models = [], connection }: { models?: string[]; connecti
   return (
     <div className="guide">
       <ClientAddress connection={connection} />
+      {desktop && <CertificateGuide desktop={desktop} />}
       {desktop && showDesktop ? (
-        <DesktopGuide desktop={desktop} />
+        <DesktopGuide />
       ) : (
         <>
           <h3>
