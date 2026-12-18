@@ -1,0 +1,184 @@
+import { createHmac, randomBytes, scryptSync, timingSafeEqual } from 'node:crypto';
+import { readFileSync, writeFileSync, existsSync } from 'node:fs';
+import { spawnSync } from 'node:child_process';
+import { join } from 'node:path';
+import nacl from 'tweetnacl';
+import { fail, type Row, type Store } from './store.js';
+import type { Config } from './config.js';
+
+const encode = (bytes: Uint8Array) => Buffer.from(bytes).toString('base64');
+const decode = (s: string) => Buffer.from(s, 'base64');
+
+// Only run on opening the database. The secret goes through stdin, never argv.
+function dpapi(action: 'Protect' | 'Unprotect', data: Buffer) {
+  const ps = join(process.env.SystemRoot!, 'System32', 'WindowsPowerShell', 'v1.0', 'powershell.exe');
+  const result = spawnSync(
+    ps,
+    [
+      '-NoLogo',
+      '-NoProfile',
+      '-NonInteractive',
+      '-Command',
+      "$ErrorActionPreference='Stop'; Add-Type -AssemblyName System.Security; " +
+        '$bytes=[Convert]::FromBase64String([Console]::In.ReadToEnd()); ' +
+        '[Console]::Write([Convert]::ToBase64String([Security.Cryptography.ProtectedData]::' +
+        action +
+        '($bytes,$null,[Security.Cryptography.DataProtectionScope]::CurrentUser)))',
+    ],
+    { input: encode(data), encoding: 'utf8', windowsHide: true, timeout: 10000 },
+  );
+  if (result.status !== 0 || !result.stdout.trim())
+    throw Error('无法使用 Windows 数据保护，请用原 Windows 账号启动网关');
+  return decode(result.stdout.trim());
+}
+
+function storageKey(db: string) {
+  if (db === ':memory:') return randomBytes(32);
+  const file = db + '.key';
+  const windows = process.platform === 'win32';
+  if (!existsSync(file)) {
+    const key = randomBytes(32);
+    const sealed = windows ? dpapi('Protect', key) : key;
+    writeFileSync(file, sealed, { flag: 'wx', mode: 0o600 });
+  }
+  const stored = readFileSync(file);
+  const key = windows ? dpapi('Unprotect', stored) : stored;
+  if (key.length !== 32) throw Error('网关加密文件无效');
+  return key;
+}
+
+function inviteDigest(code: string) {
+  const salt = randomBytes(16);
+  return encode(salt) + '.' + encode(scryptSync(code, salt, 32));
+}
+
+export class Settings {
+  #key: Buffer;
+  #upstream = '';
+  #sessionSeed = randomBytes(32);
+  constructor(
+    private db: Store,
+    c: Config,
+  ) {
+    this.#key = storageKey(c.db);
+    db.db.exec(
+      'CREATE TABLE IF NOT EXISTS settings (id INTEGER PRIMARY KEY CHECK(id=1),upstream TEXT,invite TEXT,version INTEGER NOT NULL DEFAULT 0)',
+    );
+    const saved = db.one('SELECT upstream FROM settings WHERE id=1');
+    // Import only once. Existing settings always take precedence over legacy env values.
+    if (!saved) {
+      const key = c.upstream?.trim() || '';
+      const invite = c.inviteCode?.trim();
+      db.run(
+        'INSERT INTO settings(id,upstream,invite) VALUES(1,?,?)',
+        key ? this.seal(key) : null,
+        invite ? inviteDigest(invite) : null,
+      );
+      this.#upstream = key;
+    } else if (saved.upstream) {
+      const blob = decode(saved.upstream);
+      const n = nacl.secretbox.nonceLength;
+      const value = blob.length > n && nacl.secretbox.open(blob.subarray(n), blob.subarray(0, n), this.#key);
+      if (value) this.#upstream = Buffer.from(value).toString();
+      else console.warn('上游 Key 无法解密，请在管理后台重新设置');
+    }
+  }
+  private seal(value: string) {
+    const nonce = randomBytes(nacl.secretbox.nonceLength);
+    return encode(Buffer.concat([nonce, nacl.secretbox(Buffer.from(value), nonce, this.#key)]));
+  }
+  get upstream() {
+    return this.#upstream;
+  }
+  private sessionKey(sid: string) {
+    return createHmac('sha256', this.#sessionSeed).update(sid).digest();
+  }
+  publicKey(sid: string) {
+    return encode(nacl.box.keyPair.fromSecretKey(this.sessionKey(sid)).publicKey);
+  }
+  status() {
+    const r = this.db.one('SELECT version,invite IS NOT NULL AS configured FROM settings WHERE id=1')!;
+    return { version: r.version, upstreamConfigured: !!this.#upstream, inviteConfigured: !!r.configured };
+  }
+  // Encrypted form submissions. Bind a packet to its purpose and reject stale settings.
+  open(packet: Row, purpose: 'invite' | 'setup' | 'settings', sid: string): Row {
+    let payload;
+    try {
+      const bytes = nacl.box.open(
+        decode(packet.box),
+        decode(packet.nonce),
+        decode(packet.sender),
+        this.sessionKey(sid),
+      );
+      if (bytes) payload = JSON.parse(Buffer.from(bytes).toString());
+    } catch {}
+    if (!payload || payload.purpose !== purpose) fail(400, '提交无效，请刷新后重试');
+    return payload;
+  }
+  canSetup(id: number) {
+    return (
+      !this.status().inviteConfigured &&
+      !!this.db.one(
+        'SELECT id FROM users WHERE id=? AND oid=? AND enabled=1 AND admin=1',
+        id,
+        this.db.initialAdmin,
+      )
+    );
+  }
+  verify(code: unknown) {
+    const digest = this.db.one('SELECT invite FROM settings WHERE id=1')!.invite;
+    if (!digest) fail(403, '请等待管理员设置邀请码');
+    const [salt, expected] = digest.split('.');
+    if (
+      typeof code !== 'string' ||
+      code.length > 128 ||
+      !timingSafeEqual(scryptSync(code.trim(), decode(salt), 32), decode(expected))
+    )
+      fail(403, '邀请码不正确，请重新输入');
+  }
+  prepare(data: Row) {
+    const { version, upstreamKey, inviteCode } = data;
+    if (version !== this.status().version) fail(409, '设置已更新，请刷新后重试');
+    if (upstreamKey === undefined && inviteCode === undefined) fail(400, '请输入要更新的内容');
+    if (
+      upstreamKey !== undefined &&
+      (typeof upstreamKey !== 'string' ||
+        !/^[\x21-\x7e]{1,4096}$/.test(upstreamKey.trim()) ||
+        upstreamKey.trim().startsWith('q3-'))
+    )
+      fail(400, '请输入有效的上游 Key');
+    if (
+      inviteCode !== undefined &&
+      (typeof inviteCode !== 'string' ||
+        !inviteCode.trim() ||
+        inviteCode.length > 128 ||
+        /[\x00-\x1f\x7f]/.test(inviteCode))
+    )
+      fail(400, '请输入有效的邀请码');
+    return {
+      version,
+      upstreamKey: upstreamKey?.trim() as string | undefined,
+      inviteCode: inviteCode?.trim() as string | undefined,
+    };
+  }
+  save(actor: number, change: ReturnType<Settings['prepare']>, setup = false) {
+    const { version, upstreamKey, inviteCode } = change;
+    const sealed = upstreamKey ? this.seal(upstreamKey) : null;
+    const digest = inviteCode ? inviteDigest(inviteCode) : null;
+    this.db.transaction(() => {
+      if (setup && (!this.canSetup(actor) || !digest || sealed)) fail(403, '不允许初始化邀请码');
+      const result = this.db.run(
+        'UPDATE settings SET upstream=coalesce(?,upstream), invite=coalesce(?,invite), version=version+1 WHERE id=1 AND version=?',
+        sealed,
+        digest,
+        version,
+      );
+      if (!result.changes) fail(409, '设置已更新，请刷新后重试');
+      if (sealed) this.db.audit(actor, 'settings:upstream', 1);
+      if (digest) this.db.audit(actor, 'settings:invite', 1);
+      if (setup)
+        this.db.run('INSERT OR IGNORE INTO activations(user_id,verified_at) VALUES(?,?)', actor, Date.now());
+    });
+    if (upstreamKey) this.#upstream = upstreamKey;
+  }
+}
