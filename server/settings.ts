@@ -1,36 +1,13 @@
 import { createHmac, randomBytes, scryptSync, timingSafeEqual } from 'node:crypto';
 import { readFileSync, writeFileSync, existsSync } from 'node:fs';
-import { spawnSync } from 'node:child_process';
-import { join } from 'node:path';
+import { dpapi } from './protection.js';
+
 import nacl from 'tweetnacl';
 import { fail, type Row, type Store } from './store.js';
 import type { Config } from './config.js';
 
 const encode = (bytes: Uint8Array) => Buffer.from(bytes).toString('base64');
 const decode = (s: string) => Buffer.from(s, 'base64');
-
-// Only run on opening the database. The secret goes through stdin, never argv.
-function dpapi(action: 'Protect' | 'Unprotect', data: Buffer) {
-  const ps = join(process.env.SystemRoot!, 'System32', 'WindowsPowerShell', 'v1.0', 'powershell.exe');
-  const result = spawnSync(
-    ps,
-    [
-      '-NoLogo',
-      '-NoProfile',
-      '-NonInteractive',
-      '-Command',
-      "$ErrorActionPreference='Stop'; Add-Type -AssemblyName System.Security; " +
-        '$bytes=[Convert]::FromBase64String([Console]::In.ReadToEnd()); ' +
-        '[Console]::Write([Convert]::ToBase64String([Security.Cryptography.ProtectedData]::' +
-        action +
-        '($bytes,$null,[Security.Cryptography.DataProtectionScope]::CurrentUser)))',
-    ],
-    { input: encode(data), encoding: 'utf8', windowsHide: true, timeout: 10000 },
-  );
-  if (result.status !== 0 || !result.stdout.trim())
-    throw Error('无法使用 Windows 数据保护，请用原 Windows 账号启动网关');
-  return decode(result.stdout.trim());
-}
 
 function storageKey(db: string) {
   if (db === ':memory:') return randomBytes(32);

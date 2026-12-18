@@ -1,6 +1,6 @@
 import { useEffect, useState, type ReactNode } from 'react';
-import { Check, Copy, X, Terminal, BookOpen, CircleHelp } from 'lucide-react';
-import { base, copy } from './api';
+import { Check, Copy, X, Terminal, CircleHelp, Monitor, Download, ShieldCheck } from 'lucide-react';
+import { copy } from './api';
 
 export function Brand({ dark = false }: { dark?: boolean }) {
   return (
@@ -15,13 +15,21 @@ export function Brand({ dark = false }: { dark?: boolean }) {
     />
   );
 }
-export function CopyButton({ value, label = '' }: { value: string; label?: string }) {
+export function CopyButton({
+  value,
+  label = '',
+  name = '复制',
+}: {
+  value: string;
+  label?: string;
+  name?: string;
+}) {
   const [state, set] = useState('');
   return (
     <button
       className="copy"
-      title="复制"
-      aria-label={'复制' + label}
+      title={name}
+      aria-label={name}
       onClick={async () => {
         const ok = await copy(value);
         set(ok ? '已复制' : '请手动复制');
@@ -60,7 +68,7 @@ export function Modal({ title, children, close }: { title: string; children: Rea
     </div>
   );
 }
-export function Snippets({ secret = '替换为你的 Q3 Key' }: { secret?: string }) {
+export function Snippets({ base, secret = '替换为你的 Q3 Key' }: { base: string; secret?: string }) {
   const [tab, set] = useState(0);
   const examples = [
     JSON.stringify({ env: { ANTHROPIC_BASE_URL: base, ANTHROPIC_AUTH_TOKEN: secret } }, null, 2),
@@ -86,35 +94,110 @@ export function Snippets({ secret = '替换为你的 Q3 Key' }: { secret?: strin
     </>
   );
 }
-export function Guide({ models = [] }: { models?: string[] }) {
+type Desktop = { fingerprint: string };
+type Connection = {
+  desktop?: Desktop;
+  url: string;
+  showDesktop: boolean;
+  switchMode: (desktop: boolean) => void;
+};
+export function ClientAddress({ connection, children }: { connection: Connection; children?: ReactNode }) {
+  const { desktop, url, showDesktop, switchMode } = connection;
+  const selected = showDesktop && desktop;
+  const client = selected ? 'Claude Desktop' : 'Claude Code';
   return (
-    <div className="guide">
+    <div className="clientAddress">
+      <div className="between wrap">
+        {desktop ? (
+          <div className="tabs clientMode" role="group" aria-label="选择客户端">
+            <button aria-pressed={showDesktop} onClick={() => switchMode(true)}>
+              <Monitor size={15} /> Claude Desktop
+            </button>
+            <button aria-pressed={!showDesktop} onClick={() => switchMode(false)}>
+              <Terminal size={15} /> Claude Code
+            </button>
+          </div>
+        ) : (
+          <strong>Claude Code</strong>
+        )}
+        {children}
+      </div>
+      <div className="endpoint">
+        <span>{selected ? 'Gateway base URL' : 'ANTHROPIC_BASE_URL'}</span>
+        <code>{url}</code>
+        <CopyButton key={client} value={url} label="复制" name={'复制 ' + client + ' 地址'} />
+      </div>
+    </div>
+  );
+}
+function DesktopGuide({ desktop }: { desktop: Desktop }) {
+  return (
+    <>
       <h3>
-        <BookOpen />
-        接入地址
+        <ShieldCheck />
+        安装证书
       </h3>
-      <div className="secret endpoint">
-        <code>{base}</code>
-        <CopyButton value={base} label="复制" />
+      <p>向管理员核对 SHA-256 指纹后，双击证书，选择「安装证书 → 本地计算机 → 受信任的根证书颁发机构」。</p>
+      <div className="caDownload">
+        <a className="btn" download href="/api/desktop/ca.cer">
+          <Download size={16} />
+          下载根证书
+        </a>
+        <details>
+          <summary>SHA-256 指纹</summary>
+          <code>{desktop.fingerprint}</code>
+        </details>
       </div>
       <h3>
-        <Terminal />
-        配置 Claude Code
-      </h3>
-      <p>在「我的密钥」创建密钥，填入以下配置。</p>
-      <Snippets />
-      <h3>
-        <CircleHelp />
-        检查连接
+        <Monitor />
+        配置 Claude Desktop
       </h3>
       <p>
-        在{' '}
-        <a href="https://code.claude.com/docs/zh-CN/quickstart" target="_blank" rel="noreferrer">
-          Claude Code
-        </a>{' '}
-        中用 <code>/status</code> 检查连接，<code>/model</code> 切换模型。
+        从系统托盘退出并重启 Claude，在第三方推理设置中选择 Gateway。仅使用上方 HTTPS 地址，末尾不加 /v1。
       </p>
-      <p className="note">HTTP 明文传输，仅限可信内网。</p>
+      <dl className="gatewayFields">
+        <dt>Credential kind</dt>
+        <dd>Static API key</dd>
+        <dt>Gateway base URL</dt>
+        <dd>上方 HTTPS 地址</dd>
+        <dt>Gateway API key</dt>
+        <dd>我的密钥中的 Q3 Key</dd>
+        <dt>Gateway auth scheme</dt>
+        <dd>Bearer</dd>
+      </dl>
+      <p className="note">点击 Test connection，验证成功后应用并重启。</p>
+    </>
+  );
+}
+export function Guide({ models = [], connection }: { models?: string[]; connection: Connection }) {
+  const { desktop, url, showDesktop } = connection;
+  return (
+    <div className="guide">
+      <ClientAddress connection={connection} />
+      {desktop && showDesktop ? (
+        <DesktopGuide desktop={desktop} />
+      ) : (
+        <>
+          <h3>
+            <Terminal />
+            配置 Claude Code
+          </h3>
+          <p>在「我的密钥」创建密钥，填入以下配置。</p>
+          <Snippets base={url} />
+          <h3>
+            <CircleHelp />
+            检查连接
+          </h3>
+          <p>
+            在{' '}
+            <a href="https://code.claude.com/docs/zh-CN/quickstart" target="_blank" rel="noreferrer">
+              Claude Code
+            </a>{' '}
+            中用 <code>/status</code> 检查连接，<code>/model</code> 切换模型。
+          </p>
+          <p className="note">如提示证书不受信任，请核对并安装网关根证书，重新打开终端。</p>
+        </>
+      )}
       {models.length > 0 && (
         <details>
           <summary>可用模型 · {models.length}</summary>

@@ -10,6 +10,8 @@ if not exist .env (
 )
 if not exist node_modules\.bin\tsc.cmd goto :install
 if not exist node_modules\tweetnacl\nacl-fast.js goto :install
+if not exist node_modules\node-forge\lib\forge.js goto :install
+if not exist node_modules\@types\node-forge\index.d.ts goto :install
 if exist node_modules\@fontsource-variable\manrope\files\manrope-latin-wght-normal.woff2 goto :build
 :install
  call npm ci --include=dev --no-audit --no-fund || goto :fail

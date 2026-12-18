@@ -1,0 +1,141 @@
+import { test } from 'node:test';
+import assert from 'node:assert/strict';
+import { mkdtempSync, readFileSync, rmSync, writeFileSync } from 'node:fs';
+import { join } from 'node:path';
+import { tmpdir } from 'node:os';
+import { request } from 'node:https';
+import { X509Certificate } from 'node:crypto';
+import { buildApp } from '../dist/server/app.js';
+import { issueCertificate, caName } from '../dist/server/https.js';
+
+const temp = (t) => {
+  const dir = mkdtempSync(join(tmpdir(), 'q3-https-'));
+  t.after(() => rmSync(dir, { recursive: true, force: true }));
+  return dir;
+};
+test('same CA survives reboot and IP changes, server keys rotate, no silent root replacement', (t) => {
+  const dir = temp(t);
+  const a = issueCertificate(dir, '10.9.168.64');
+  const b = issueCertificate(dir, '10.9.168.65');
+  const caFile = join(dir, 'client', caName);
+  const ca = new X509Certificate(readFileSync(caFile));
+  assert.equal(a.ca.fingerprint256, b.ca.fingerprint256);
+  assert.equal(ca.fingerprint256, b.ca.fingerprint256);
+  assert.ok(ca.ca && ca.verify(ca.publicKey));
+  assert.deepEqual(ca.keyUsage, ['1.3.6.1.5.5.7.3.1']);
+  const cert = new X509Certificate(b.cert);
+  assert.equal(cert.ca, false);
+  assert.ok(cert.verify(ca.publicKey));
+  assert.ok(cert.checkIP('10.9.168.65'));
+  assert.equal(cert.checkIP('10.9.168.64'), undefined);
+  assert.notEqual(a.key, b.key);
+  if (process.platform === 'win32')
+    assert.equal(readFileSync(join(dir, 'tls', 'issuer.dat')).includes('PRIVATE KEY'), false);
+  writeFileSync(caFile, 'invalid');
+  assert.throws(() => issueCertificate(dir, '10.9.168.65'), /不匹配/);
+});
+test('one port serves the HTTP workbench and HTTPS inference with separate origins and cookies', async (t) => {
+  const dir = mkdtempSync(join(tmpdir(), 'q3-https-'));
+  const c = {
+    host: '127.0.0.1',
+    cidr: '127.0.0.1/32',
+    port: 0,
+    db: join(dir, 'test.sqlite'),
+    appId: 'test',
+    tenant: 'test',
+    admin: 'admin',
+    inviteCode: 'invite',
+    upstream: 'mock-only',
+  };
+  const { app, db, listen } = buildApp(c, async (url, options) => {
+    if (String(url).includes('/v1/models')) return Response.json({ data: [{ id: 'claude-sonnet-4-6' }] });
+    if (String(url).includes('device_authorization'))
+      return Response.json({
+        device_code: 'fake',
+        user_code: 'XYZ',
+        verification_uri_complete: 'https://accounts.feishu.cn/oauth/v1/device/verify?user_code=XYZ',
+      });
+    assert.equal(options.headers.get('authorization'), 'Bearer mock-only');
+    return new Response(
+      'data: {"type":"message_start","message":{"model":"claude-sonnet-4-6","usage":{"input_tokens":3}}}\n\ndata: {"type":"message_delta","usage":{"output_tokens":2}}\n\ndata: {"type":"message_stop"}\n\n',
+      { headers: { 'content-type': 'text/event-stream' } },
+    );
+  });
+  const { address: insecure, api: address, fingerprint } = await listen();
+  let closed = false;
+  t.after(async () => {
+    if (!closed) await app.close();
+    rmSync(dir, { recursive: true, force: true });
+  });
+  const ca = new X509Certificate(readFileSync(join(dir, 'client', caName)));
+  assert.equal(fingerprint, ca.fingerprint256);
+  const send = (path, headers = {}, payload, options = {}) =>
+    new Promise((resolve, reject) => {
+      const r = request(
+        address + path,
+        { ca: ca.toString(), agent: false, headers, method: payload ? 'POST' : 'GET', ...options },
+        (res) => {
+          const chunks = [];
+          res.on('data', (c) => chunks.push(c));
+          res.on('end', () =>
+            resolve({ status: res.statusCode, headers: res.headers, data: Buffer.concat(chunks) }),
+          );
+        },
+      );
+      r.on('error', reject);
+      r.end(payload ? JSON.stringify(payload) : undefined);
+    });
+  await assert.rejects(send('/health', {}, null, { ca: undefined }), /certificate|issuer/i);
+  await assert.rejects(send('/health', {}, null, { servername: 'unrelated.example' }), {
+    code: 'ERR_TLS_CERT_ALTNAME_INVALID',
+  });
+  assert.equal((await send('/health')).status, 200);
+  assert.equal(insecure, address.replace('https:', 'http:'));
+  assert.equal(new URL(address).protocol, 'https:');
+  assert.equal((await fetch(insecure + '/health')).status, 200);
+  assert.equal((await fetch(insecure + '/v1/models')).status, 400);
+  assert.equal((await fetch(insecure + '/v1/messages', { method: 'POST' })).status, 400);
+  assert.equal((await send('/health', { host: '127.0.0.1:1' })).status, 403);
+  assert.equal((await send('/health', { origin: insecure })).status, 403);
+  assert.equal((await send('/health', { origin: address })).status, 200);
+  assert.equal((await send('/api/desktop/ca.cer')).status, 401);
+  assert.equal((await send('/data/tls/issuer.dat')).status, 404);
+  const session = db.login({ tenant_key: c.tenant, open_id: 'admin', name: 'test' });
+  const cookie = 'q3_sid=' + session;
+  const secure = { cookie: '__Secure-' + cookie };
+  const uid = db.session(session).id;
+  assert.equal((await send('/api/desktop/ca.cer', secure)).status, 403);
+  db.activate(uid, c.inviteCode);
+  assert.equal((await send('/api/desktop/ca.cer', { cookie })).status, 401);
+  const portal = await (await fetch(insecure + '/api/me', { headers: { cookie } })).json();
+  assert.equal(portal.baseUrl, address);
+  assert.equal(portal.desktop.url, address);
+  assert.equal((await fetch(insecure + '/api/desktop/ca.cer', { headers: { cookie } })).status, 200);
+  const downloaded = await send('/api/desktop/ca.cer', secure);
+  assert.equal(downloaded.status, 200);
+  assert.deepEqual(downloaded.data, ca.raw);
+  const me = JSON.parse((await send('/api/me', secure)).data);
+  assert.equal(me.baseUrl, address);
+  assert.equal(me.desktop.url, address);
+  assert.equal(me.desktop.fingerprint, fingerprint);
+  const login = await send(
+    '/api/auth/start',
+    { 'x-q3': '1', 'content-type': 'application/json', origin: address },
+    {},
+  );
+  assert.equal(login.status, 200);
+  assert.match(login.headers['set-cookie'][0], /^__Secure-q3_flow=.*; Secure(?:;|$)/);
+  const { secret } = db.createKey(uid, 'desktop');
+  const auth = { authorization: 'Bearer ' + secret, 'content-type': 'application/json' };
+  assert.equal((await send('/v1/models', auth)).status, 200);
+  assert.equal((await send('/v1/models')).status, 401);
+  const stream = await send('/v1/messages?beta=true', auth, { model: 'claude-sonnet-4-6', stream: true });
+  assert.equal(stream.status, 200);
+  assert.match(stream.data.toString(), /message_stop/);
+  const report = JSON.parse((await send('/api/report', secure)).data);
+  assert.equal(report.summary.tokens, 5);
+  assert.equal(report.summary.requests, 1);
+  await app.close();
+  closed = true;
+  await assert.rejects(send('/health'), { code: 'ECONNREFUSED' });
+});

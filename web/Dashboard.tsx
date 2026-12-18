@@ -26,8 +26,8 @@ import {
   Settings2,
 } from 'lucide-react';
 import Settings from './Settings';
-import { api, base, compact, hit, money, number, query, time, title, type Data } from './api';
-import { Brand, CopyButton, Modal, Guide, Snippets } from './shared';
+import { api, compact, hit, money, number, query, time, title, type Data } from './api';
+import { Brand, ClientAddress, CopyButton, Modal, Guide, Snippets } from './shared';
 const Charts = lazy(() => import('./Charts'));
 const nav = [
   ['overview', '个人概览', LayoutDashboard],
@@ -221,6 +221,8 @@ function Overview({
 }
 const empty: Data = {};
 export default function Dashboard({ me }: { me: Data }) {
+  const [showDesktop, switchMode] = useState(Boolean(me.desktop));
+  const connection = { desktop: me.desktop, url: me.baseUrl, showDesktop, switchMode };
   const [page, select] = useState(me.needsSetup ? 'settings' : 'overview'),
     [modelList, setModelList] = useState(me.models),
     [open, toggle] = useState(false),
@@ -417,18 +419,17 @@ export default function Dashboard({ me }: { me: Data }) {
             </div>
           </header>
           {page === 'keys' && (
-            <div className="panel endpoint">
-              <span>Base URL</span>
-              <code>{base}</code>
-              <CopyButton value={base} />
-              <button className="hint" onClick={() => go('guide')}>
-                接入指南 <ArrowRight size={14} />
-              </button>
+            <div className="panel">
+              <ClientAddress connection={connection}>
+                <button className="hint" onClick={() => go('guide')}>
+                  接入指南 <ArrowRight size={14} />
+                </button>
+              </ClientAddress>
             </div>
           )}
           {page === 'guide' ? (
             <section className="panel guidePanel">
-              <Guide models={modelList} />
+              <Guide models={modelList} connection={connection} />
             </section>
           ) : error ? (
             <div className="error">{error}</div>
@@ -631,9 +632,14 @@ export default function Dashboard({ me }: { me: Data }) {
               <p className="warn">密钥仅显示一次，请保存。</p>
               <div className="secret">
                 <code>{dialog.secret}</code>
-                <CopyButton value={dialog.secret} />
+                <CopyButton value={dialog.secret} name="复制个人密钥" />
               </div>
-              <Snippets secret={dialog.secret} />
+              <ClientAddress connection={connection} />
+              {me.desktop && showDesktop ? (
+                <p className="note">认证方式选 bearer。首次使用请按「接入指南」安装根证书。</p>
+              ) : (
+                <Snippets base={connection.url} secret={dialog.secret} />
+              )}
               <div className="actions">
                 <button className="btn primary" onClick={close}>
                   已保存

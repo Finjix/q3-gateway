@@ -3,16 +3,19 @@ import { buildApp } from './app.js';
 import { existsSync, unlinkSync } from 'node:fs';
 try {
   const c = config();
-  const { app, db, upstream } = buildApp(c);
-  const address = await app.listen({ host: c.host, port: c.port });
+  const { app, db, upstream, listen } = buildApp(c);
+  const { address, api, fingerprint } = await listen();
   db.recover();
   console.log(
-    '\n  Q3 Gateway   |   Claude Code\n\n  网页 / Base URL   ' +
+    '\n  Q3 Gateway   |   Claude Desktop / Claude Code\n\n  网页入口           ' +
       address +
+      '\n  API Base URL      ' +
+      api +
       '\n  允许访问网段      ' +
       c.cidr +
       '\n  Ctrl+C 停止服务\n',
   );
+  console.log('  客户端根证书      data/client/Q3-Gateway-CA.cer\n  SHA-256           ' + fingerprint + '\n');
   const stopFile = 'data/stop.request';
   if (existsSync(stopFile)) unlinkSync(stopFile);
   const shutdown = () => {

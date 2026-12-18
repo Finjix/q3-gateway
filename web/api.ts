@@ -1,5 +1,4 @@
 export type Data = Record<string, any>;
-export const base = location.origin;
 export async function api(path: string, data?: Data, method = 'POST') {
   const r = await fetch('/api/' + path, {
     method: data ? method : 'GET',

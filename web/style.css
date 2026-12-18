@@ -53,7 +53,6 @@ a.btn,
 .ops,
 .pageName,
 .metricLabel,
-.endpoint,
 .summaryBar,
 .between {
   display: flex;
@@ -556,7 +555,8 @@ select {
   white-space: nowrap;
   flex: 1;
 }
-.tabs .selected {
+.tabs .selected,
+.clientMode button[aria-pressed='true'] {
   background: white;
   box-shadow: 0 1px 3px #101f1417;
   color: #161a17;
@@ -587,20 +587,36 @@ select {
   background: #111412;
   box-shadow: none;
 }
-.endpoint {
-  flex-wrap: wrap;
-  gap: 12px;
-  padding: 11px 20px;
-  font-size: 13px;
+.clientAddress .clientMode {
+  margin: 0;
 }
-.endpoint .hint {
-  margin-left: auto;
+.clientMode button[aria-pressed='true'] svg {
+  color: var(--green);
+}
+.endpoint {
+  margin-top: 14px;
+  padding: 8px 12px 8px 16px;
+  display: grid;
+  align-items: center;
+  grid-template-columns: auto minmax(0, 1fr) auto;
+  gap: 14px;
+  border: 1px solid var(--line);
+  border-radius: 8px;
+  background: #f7faf8;
+  font-size: 13px;
 }
 .endpoint span {
   color: var(--muted);
 }
 .endpoint code {
   overflow-wrap: anywhere;
+  font-weight: 600;
+}
+.endpoint .copy {
+  color: var(--green);
+}
+.dialog .clientAddress {
+  margin: 20px 0 12px;
 }
 .filters {
   flex-wrap: wrap;
@@ -830,12 +846,46 @@ tbody tr:hover {
   margin-top: 8px;
   font-size: 12px;
 }
-.guide .tabs,
+.guide .tabs:not(.clientMode),
 .secret {
   margin: 16px 0 12px;
 }
 .guide details {
   margin-top: 24px;
+}
+.caDownload {
+  display: flex;
+  align-items: baseline;
+  gap: 12px 20px;
+  flex-wrap: wrap;
+  margin: 16px 0;
+}
+.caDownload details {
+  margin: 0;
+  min-width: 0;
+}
+.caDownload details summary {
+  font-weight: 500;
+  font-size: 13px;
+  color: var(--muted);
+}
+.caDownload code {
+  display: block;
+  overflow-wrap: anywhere;
+  font-size: 12px;
+}
+.gatewayFields {
+  display: grid;
+  grid-template-columns: minmax(0, 1fr) minmax(0, 1.35fr);
+  gap: 12px;
+  font-size: 13px;
+  margin: 20px 0;
+}
+.gatewayFields dt {
+  color: var(--muted);
+}
+.gatewayFields dd {
+  font-weight: 650;
 }
 .guide summary {
   font-size: 14px;
@@ -1118,15 +1168,29 @@ tbody tr:hover {
   .tablepanel input {
     width: 150px;
   }
-  .endpoint {
-    gap: 7px;
-    padding: 10px 13px;
-  }
-  .endpoint .hint {
-    margin-left: auto;
-  }
   .btn {
     padding: 7px 10px;
+  }
+}
+@media (max-width: 570px) {
+  .clientAddress .clientMode {
+    width: 100%;
+  }
+  .clientMode button {
+    padding: 7px 5px;
+    gap: 5px;
+  }
+  .clientMode svg {
+    display: none;
+  }
+  .endpoint {
+    padding: 10px 12px;
+    grid-template-columns: minmax(0, 1fr) auto;
+    gap: 3px 6px;
+  }
+  .endpoint .copy {
+    grid-area: 1 / 2 / 3;
+    padding: 5px 0;
   }
 }
 @media (max-height: 785px) {

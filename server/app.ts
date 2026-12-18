@@ -1,6 +1,7 @@
 import Fastify, { type FastifyRequest } from 'fastify';
 import { readFileSync, readdirSync } from 'node:fs';
-import { extname, join } from 'node:path';
+import { dirname, extname, join } from 'node:path';
+import { caName, startGateway } from './https.js';
 import { Readable } from 'node:stream';
 import { Store, hash, fail, keyName, identifier, type Row, type Viewer } from './store.js';
 import { allowed, type Config } from './config.js';
@@ -82,7 +83,11 @@ export function buildApp(c: Config, http: typeof fetch = fetch) {
   const db = new Store(c),
     feishu = new Feishu(c, db, http),
     match = allowed(c.cidr);
-  const addr = c.host + ':' + c.port;
+  const configuredUrl = new URL('https://' + c.host + ':' + c.port).origin;
+  let tls: Awaited<ReturnType<typeof startGateway>> | undefined;
+  const webUrl = new URL('http://' + c.host + ':' + c.port).origin;
+  const secure = (r: FastifyRequest) => r.protocol === 'https';
+  const apiUrl = () => tls?.url ?? configuredUrl;
   const limits = new Map<string, number>();
   const sweep = setInterval(() => {
     limits.clear();
@@ -103,10 +108,17 @@ export function buildApp(c: Config, http: typeof fetch = fetch) {
       'content-security-policy',
       "default-src 'self'; style-src 'self' 'unsafe-inline'; img-src 'self' data: https:; frame-ancestors 'none'; base-uri 'none'; form-action 'self'",
     );
-    if (!match(req.ip) || req.headers.host !== addr) fail(403, '不允许的来源或地址');
+    const expected = secure(req) ? apiUrl() : (tls?.webUrl ?? webUrl);
+    const actual = req.protocol + '://' + req.headers.host;
+    const defaultHost = req.protocol + '://' + c.host;
+    const validHost =
+      actual === expected ||
+      (expected === defaultHost && actual === defaultHost + (secure(req) ? ':443' : ':80'));
+    if (!match(req.ip) || !validHost) fail(403, '不允许的来源或地址');
     const path = req.url.split('?')[0];
+    if (tls && !secure(req) && path.startsWith('/v1/')) fail(400, 'Claude API 请使用 ' + tls.url);
     const write = req.method !== 'GET' && req.method !== 'HEAD';
-    if (req.headers.origin && req.headers.origin !== 'http://' + addr) fail(403, '只允许同源请求');
+    if (req.headers.origin && req.headers.origin !== expected) fail(403, '只允许同源请求');
     if (write && !path.startsWith('/v1/') && req.headers['x-q3'] !== '1') fail(403, '请通过平台发起操作');
     const auth = path === '/api/auth/start',
       key = req.ip + (auth ? '-login' : '');
@@ -134,7 +146,23 @@ export function buildApp(c: Config, http: typeof fetch = fetch) {
     );
   });
   const upstream = gateway(app, db, http);
-  const session = (req: FastifyRequest) => cookie(req, 'q3_sid');
+  app.addHook('preClose', async () => {
+    await tls?.close();
+  });
+  async function listen() {
+    try {
+      await app.ready();
+      tls = await startGateway(app, dirname(c.db), c.host, c.port);
+      return { address: tls.webUrl, api: tls.url, fingerprint: tls.ca.fingerprint256 };
+    } catch (e) {
+      await app.close();
+      throw e;
+    }
+  }
+  const cookieName = (r: FastifyRequest, name: string) => (secure(r) ? '__Secure-' + name : name);
+  const issueCookie = (r: FastifyRequest, name: string, value: string, age: number) =>
+    setCookie(cookieName(r, name), value, age) + (secure(r) ? '; Secure' : '');
+  const session = (req: FastifyRequest) => cookie(req, cookieName(req, 'q3_sid'));
   const identity = (req: FastifyRequest): Viewer => db.session(session(req)) || fail(401, '请先登录');
   function user(req: FastifyRequest): Viewer {
     const v = identity(req);
@@ -169,10 +197,19 @@ export function buildApp(c: Config, http: typeof fetch = fetch) {
     void upstream.refresh();
     return {
       user: v,
-      baseUrl: 'http://' + addr,
+      baseUrl: apiUrl(),
+      desktop: tls ? { url: tls.url, fingerprint: tls.ca.fingerprint256 } : undefined,
       ...upstream.info(),
       needsSetup: !!v.admin && !db.settings.upstream,
     };
+  });
+  app.get('/api/desktop/ca.cer', async (req, reply) => {
+    user(req);
+    if (!tls) fail(404, 'HTTPS 未启用');
+    return reply
+      .type('application/pkix-cert')
+      .header('content-disposition', 'attachment; filename="' + caName + '"')
+      .send(tls.ca.raw);
   });
   app.post('/api/auth/setup', { bodyLimit: 4096 }, async (req) => {
     const v = identity(req);
@@ -196,20 +233,23 @@ export function buildApp(c: Config, http: typeof fetch = fetch) {
     return { ok: true };
   });
   app.post('/api/auth/start', async (req, reply) => {
-    const { id, ...info } = await feishu.start(cookie(req, 'q3_flow'));
-    reply.header('set-cookie', setCookie('q3_flow', id, info.life));
+    const { id, ...info } = await feishu.start(cookie(req, cookieName(req, 'q3_flow')));
+    reply.header('set-cookie', issueCookie(req, 'q3_flow', id, info.life));
     return info;
   });
   app.post('/api/auth/poll', async (req, reply) => {
-    const v = await feishu.poll(cookie(req, 'q3_flow'));
+    const v = await feishu.poll(cookie(req, cookieName(req, 'q3_flow')));
     if (!v.session) return { pending: true, interval: v.interval };
     db.run('DELETE FROM sessions WHERE digest=?', hash(session(req)));
-    reply.header('set-cookie', [setCookie('q3_sid', v.session, 86400), setCookie('q3_flow', '', 0)]);
+    reply.header('set-cookie', [
+      issueCookie(req, 'q3_sid', v.session, 86400),
+      issueCookie(req, 'q3_flow', '', 0),
+    ]);
     return { pending: false };
   });
   app.post('/api/logout', async (req, reply) => {
     db.run('DELETE FROM sessions WHERE digest=?', hash(session(req)));
-    reply.header('set-cookie', setCookie('q3_sid', '', 0));
+    reply.header('set-cookie', issueCookie(req, 'q3_sid', '', 0));
     return { ok: true };
   });
   app.get('/api/overview', async (r) => db.overview(uid(r), (r.query as Row).days === '30' ? 30 : 7));
@@ -279,5 +319,5 @@ export function buildApp(c: Config, http: typeof fetch = fetch) {
       );
     }
   }
-  return { app, db, upstream };
+  return { app, db, upstream, listen };
 }
