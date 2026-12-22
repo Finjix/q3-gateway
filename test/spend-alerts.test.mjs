@@ -1,0 +1,181 @@
+import { test } from 'node:test';
+import assert from 'node:assert/strict';
+import { mkdtempSync, rmSync } from 'node:fs';
+import { tmpdir } from 'node:os';
+import { join } from 'node:path';
+import { setImmediate as settled } from 'node:timers/promises';
+import { buildApp } from '../dist/server/app.js';
+
+const config = {
+  host: '127.0.0.1',
+  port: 11451,
+  cidr: '127.0.0.1/32',
+  tenant: 'tenant',
+  appId: 'app',
+  appSecret: 'secret',
+  admin: 'ou_first',
+  inviteCode: 'invite',
+  upstream: 'fake-upstream',
+  spendChatId: 'oc_test_group',
+  db: ':memory:',
+  web: '',
+};
+const model = 'claude-sonnet-5';
+const usd200 = 20_000_000; // Output tokens at $10 per million.
+const ok = () => Response.json({ code: 0, data: { message_id: 'om_test' } });
+
+function setup(t, options = {}, deliver = ok) {
+  const messages = [],
+    tokens = [];
+  const { app, db } = buildApp({ ...config, ...options }, async (url, opts) => {
+    if (String(url).startsWith('https://accounts.feishu.cn/')) {
+      tokens.push({ url, body: Object.fromEntries(opts.body) });
+      return Response.json({ code: 0, access_token: 'bot-token' });
+    }
+    const payload = JSON.parse(opts.body);
+    if (String(url).startsWith('https://open.feishu.cn/')) {
+      messages.push({ url, headers: opts.headers, payload });
+      return deliver();
+    }
+    const usage = { input_tokens: 0, output_tokens: payload.max_tokens };
+    if (payload.stream)
+      return new Response(
+        [
+          { type: 'message_start', message: { model, usage: { input_tokens: 0 } } },
+          { type: 'message_delta', usage },
+          { type: 'message_stop' },
+        ]
+          .map((e) => 'data: ' + JSON.stringify(e) + '\n\n')
+          .join(''),
+        { headers: { 'Content-Type': 'text/event-stream' } },
+      );
+    return Response.json({ model: payload.model, usage });
+  });
+  t.after(() => app.close());
+  function key(oid = 'ou_first') {
+    const session = db.login({ open_id: oid, name: 'private name', tenant_key: config.tenant });
+    const { id, verified } = db.session(session);
+    if (!verified) db.activate(id, config.inviteCode);
+    return db.createKey(id, 'private key name').secret;
+  }
+  async function send(secret, output, extra = {}, url = '/v1/messages') {
+    const res = await app.inject({
+      url,
+      method: 'POST',
+      headers: { host: config.host + ':' + config.port, 'x-api-key': secret },
+      payload: {
+        model,
+        max_tokens: output,
+        messages: [{ role: 'user', content: 'private prompt' }],
+        ...extra,
+      },
+    });
+    assert.equal(res.statusCode, 200);
+    await settled();
+  }
+  return { app, db, key, send, messages, tokens };
+}
+
+test('only costs strictly above $200 trigger one real mention per user across keys and concurrent streams', async (t) => {
+  const slow = Promise.withResolvers();
+  const { db, key, send, messages, tokens } = setup(t, {}, () => slow.promise.then(ok));
+  const first = key(),
+    second = key(),
+    other = key('ou_other');
+  await send(first, usd200 + 1, {}, '/v1/messages/count_tokens');
+  await send(first, usd200 + 1, { model: 'claude-unpriced' });
+  await send(first, usd200 / 2);
+  await send(other, usd200);
+  await send(second, usd200 / 2, { stream: true });
+  assert.equal(tokens.length, 0);
+  await Promise.all([send(first, 1, { stream: true }), send(second, 1)]);
+  await send(first, usd200);
+  await send(other, 1);
+  assert.equal(messages.length, 2);
+  assert.equal(tokens.length, 2);
+  assert.deepEqual(tokens[0], {
+    url: 'https://accounts.feishu.cn/oauth/v3/token',
+    body: {
+      grant_type: 'client_credentials',
+      client_id: config.appId,
+      client_secret: config.appSecret,
+      scope: 'im:message:send_as_bot',
+    },
+  });
+  const { url, headers, payload } = messages[0];
+  assert.equal(url, 'https://open.feishu.cn/open-apis/im/v1/messages?receive_id_type=chat_id');
+  assert.equal(headers.Authorization, 'Bearer bot-token');
+  assert.equal(payload.receive_id, config.spendChatId);
+  assert.equal(payload.msg_type, 'text');
+  const text = JSON.parse(payload.content).text;
+  assert.match(text, /^<at user_id="ou_first"><\/at>.*🐾.*用量有点多.*喵/s);
+  assert.doesNotMatch(text, /\d|\$|USD|美元|美金|费用|花费|超额|超过/i);
+  assert.doesNotMatch(text, /private|user_id="all"|q3-|bot-token|fake-upstream/);
+  assert.match(messages[1].payload.content, /ou_other/);
+  assert.notEqual(payload.uuid, messages[1].payload.uuid);
+  assert.equal(db.one('SELECT count(*) n FROM spend_alerts WHERE sent_at IS NULL').n, 2);
+  slow.resolve();
+  await settled();
+  assert.equal(db.one('SELECT count(*) n FROM spend_alerts WHERE sent_at IS NOT NULL').n, 2);
+});
+
+test('daily totals reset at Beijing midnight and sending can be disabled entirely', async (t) => {
+  t.mock.timers.enable({ apis: ['Date'], now: Date.parse('2026-12-22T15:59:59Z') });
+  const { key, send, messages } = setup(t);
+  const secret = key();
+  await send(secret, usd200 + 1);
+  t.mock.timers.tick(1000);
+  await send(secret, usd200);
+  assert.equal(messages.length, 1);
+  await send(secret, 1);
+  assert.equal(messages.length, 2);
+  assert.notEqual(messages[0].payload.uuid, messages[1].payload.uuid);
+  const disabled = setup(t, { spendChatId: '' });
+  await disabled.send(disabled.key(), usd200 + 1);
+  assert.equal(disabled.tokens.length, 0);
+});
+
+test('restart preserves today’s earlier spend and retries failed sends with the same UUID only until success', async (t) => {
+  t.mock.timers.enable({ apis: ['Date', 'setInterval'], now: Date.parse('2026-12-22T01:00:00Z') });
+  const warn = t.mock.method(console, 'warn', () => {});
+  const folder = mkdtempSync(join(tmpdir(), 'q3-spend-'));
+  const conf = { db: join(folder, 'gateway.sqlite') };
+  const a = setup(t, conf);
+  const secret = a.key();
+  await a.send(secret, usd200);
+  await a.app.close();
+  const b = setup(t, conf, () => Response.json({ code: 230020, msg: 'private error' }));
+  await b.send(secret, 1);
+  assert.equal(b.messages.length, 1);
+  assert.equal(b.db.one('SELECT sent_at FROM spend_alerts').sent_at, null);
+  assert.equal(warn.mock.callCount(), 1);
+  assert.doesNotMatch(JSON.stringify(warn.mock.calls[0].arguments), /private|bot-token/);
+  await b.app.close();
+  const c = setup(t, conf);
+  await c.send(secret, 1);
+  assert.equal(c.messages.length, 0);
+  t.mock.timers.tick(60_000);
+  await settled();
+  assert.equal(c.messages.length, 1);
+  assert.equal(c.messages[0].payload.uuid, b.messages[0].payload.uuid);
+  await c.app.close();
+  const d = setup(t, conf);
+  await d.send(secret, 1);
+  t.mock.timers.tick(600_000);
+  await settled();
+  assert.equal(d.messages.length, 0);
+  await d.app.close();
+  rmSync(folder, { recursive: true, force: true });
+});
+
+test('a failed notification is never retried the following day', async (t) => {
+  t.mock.timers.enable({ apis: ['Date', 'setInterval'], now: Date.parse('2026-12-22T15:59:59Z') });
+  t.mock.method(console, 'warn', () => {});
+  const { send, key, messages } = setup(t, {}, () => {
+    throw Error('network');
+  });
+  await send(key(), usd200 + 1);
+  t.mock.timers.tick(60_000);
+  await settled();
+  assert.equal(messages.length, 1);
+});

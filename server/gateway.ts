@@ -3,6 +3,7 @@ import type { FastifyInstance, FastifyRequest, FastifyReply } from 'fastify';
 import { claudeId, calculate, Meter, prices } from './billing.js';
 import type { Store, Row } from './store.js';
 import { fail } from './store.js';
+import type { SpendAlerts } from './spend-alerts.js';
 
 const base = 'https://lumos.diandian.info/winky/claude';
 function error(reply: FastifyReply, code: number, message: string) {
@@ -22,7 +23,7 @@ function bearer(req: FastifyRequest) {
   if (a && typeof x === 'string' && x.startsWith('q3-') && x !== a) return '';
   return a || (typeof x === 'string' ? x : '');
 }
-export function gateway(app: FastifyInstance, db: Store, request: typeof fetch) {
+export function gateway(app: FastifyInstance, db: Store, request: typeof fetch, alerts?: SpendAlerts) {
   let models: Row[] = Object.keys(prices.models).map((id) => ({ id, type: 'model' }));
   let refreshAt = 0,
     online = false;
@@ -202,6 +203,7 @@ export function gateway(app: FastifyInstance, db: Store, request: typeof fetch) 
             ...line,
             reason: code >= 400 && code < 500 && code !== 499 && !meter.model ? null : line.reason,
           });
+          if (line.amount) alerts?.charged(key.user_id, start, line.amount);
         }
       }
     });

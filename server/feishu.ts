@@ -1,5 +1,5 @@
 import type { Config } from './config.js';
-import { fail, token, type Row, type Store } from './store.js';
+import { day, fail, token, type Row, type Store } from './store.js';
 const accounts = 'https://accounts.feishu.cn';
 type Pending = {
   device: string;
@@ -33,6 +33,33 @@ export class Feishu {
   }
   clean() {
     for (const [id, p] of this.pending) if (p.expires < Date.now()) this.pending.delete(id);
+  }
+  async sendSpendReminder(chatId: string, oid: string, date: string, uuid: string) {
+    if (!/^ou_[\w-]+$/.test(oid)) throw Error('无效的飞书用户 ID');
+    const auth = await this.call(
+      accounts + '/oauth/v3/token',
+      {},
+      {
+        grant_type: 'client_credentials',
+        client_id: this.c.appId,
+        client_secret: this.c.appSecret,
+        scope: 'im:message:send_as_bot',
+      },
+    );
+    if (!auth.access_token || auth.code) throw Error('无法获取飞书机器人凭证');
+    if (date !== day()) throw Error('提醒已跨日');
+    const text =
+      `<at user_id="${oid}"></at> 小薯伸出爪爪，轻轻拍了拍你 🐾\n` +
+      '今天的 Claude 用量有点多啦，记得瞄一眼「使用明细」喵～';
+    const res = await this.http('https://open.feishu.cn/open-apis/im/v1/messages?receive_id_type=chat_id', {
+      method: 'POST',
+      redirect: 'error',
+      headers: { Authorization: 'Bearer ' + auth.access_token, 'Content-Type': 'application/json' },
+      body: JSON.stringify({ receive_id: chatId, msg_type: 'text', content: JSON.stringify({ text }), uuid }),
+      signal: AbortSignal.timeout(10000),
+    });
+    const result = (await res.json()) as Row;
+    if (!res.ok || result.code !== 0) throw Object.assign(Error('飞书发送失败'), { code: result.code });
   }
   async start(old: string) {
     this.clean();

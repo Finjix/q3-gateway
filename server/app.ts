@@ -8,6 +8,7 @@ import { Store, hash, fail, keyName, identifier, type Row, type Viewer } from '.
 import { allowed, type Config } from './config.js';
 import { gateway } from './gateway.js';
 import { Feishu } from './feishu.js';
+import { SpendAlerts } from './spend-alerts.js';
 
 const csvColumns: Row = {
   at: '请求时间（北京时间）',
@@ -83,6 +84,7 @@ export function buildApp(c: Config, http: typeof fetch = fetch) {
   });
   const db = new Store(c),
     feishu = new Feishu(c, db, http),
+    alerts = c.spendChatId ? new SpendAlerts(db, feishu, c.spendChatId) : undefined,
     match = allowed(c.cidr);
   const configuredUrl = new URL('https://' + c.host + ':' + c.port).origin;
   let tls: Awaited<ReturnType<typeof startGateway>> | undefined;
@@ -94,10 +96,12 @@ export function buildApp(c: Config, http: typeof fetch = fetch) {
     limits.clear();
     feishu.clean();
     db.clean();
+    alerts?.flush();
   }, 60000);
   sweep.unref();
   app.addHook('onClose', async () => {
     clearInterval(sweep);
+    await alerts?.close();
     db.db.close();
   });
   app.addHook('onRequest', async (req, reply) => {
@@ -146,7 +150,7 @@ export function buildApp(c: Config, http: typeof fetch = fetch) {
         : { message: msg },
     );
   });
-  const upstream = gateway(app, db, http);
+  const upstream = gateway(app, db, http, alerts);
   app.addHook('preClose', async () => {
     await tls?.close();
   });

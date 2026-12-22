@@ -10,6 +10,7 @@ export type Config = {
   upstream?: string;
   appId: string;
   appSecret: string;
+  spendChatId?: string;
   tenant: string;
   admin: string;
   inviteCode?: string;
@@ -35,6 +36,9 @@ export function config(): Config {
   };
   const port = Number(env.PORT || 11451);
   if (!Number.isInteger(port) || port < 1 || port > 65535) throw Error('PORT 应在 1 至 65535 之间');
+  const spendChatId = env.FEISHU_SPEND_CHAT_ID?.trim();
+  if (spendChatId && !/^oc_[\w-]+$/.test(spendChatId))
+    throw Error('FEISHU_SPEND_CHAT_ID 应为 oc_ 开头的飞书群 ID，留空可关闭用量提醒');
   const cidr = env.ALLOW_CIDR || '10.0.0.0/8';
   const match = allowed(cidr);
   const ips = Object.entries(networkInterfaces()).flatMap(([name, x]) =>
@@ -51,6 +55,7 @@ export function config(): Config {
     upstream: env.UPSTREAM_KEY?.trim(),
     appId: get('FEISHU_APP_ID'),
     appSecret: get('FEISHU_APP_SECRET'),
+    spendChatId,
     tenant: get('FEISHU_TENANT'),
     admin: get('INITIAL_ADMIN_OPEN_ID'),
     inviteCode: env.INVITE_CODE?.trim(),

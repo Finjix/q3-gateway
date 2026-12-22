@@ -321,7 +321,7 @@ export function keyName(v: any) {
     fail(400, '请输入 1 到 48 个字符的名称');
   return v.trim();
 }
-function midnight(s: string) {
+export function midnight(s: string) {
   if (!/^\d{4}-\d{2}-\d{2}$/.test(s)) fail(400, '日期格式错误');
   const n = Date.parse(s + 'T00:00:00+08:00');
   if (!Number.isFinite(n) || day(n) !== s) fail(400, '日期格式错误');
