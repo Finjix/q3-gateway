@@ -3,6 +3,8 @@ import assert from 'node:assert/strict';
 import { calculate, prices, Meter, SCALE } from '../dist/server/billing.js';
 
 const fixture = {
+  'claude-sonnet-5-6': [2, 10, 2.5, 4, 0.1],
+  'claude-opus-5-6': [4, 20, 5, 8, 0.2],
   'claude-fable-5-2': [8, 40, 10, 16, 0.2],
   'claude-fable-5-1': [10, 50, 12.5, 20, 0.25],
   'claude-fable-5': [10, 50, 12.5, 20, 1],
@@ -33,8 +35,21 @@ for (const [model, rates] of Object.entries(fixture)) {
     }
   });
 }
+test('the built-in model list matches the pricing fixtures', () => {
+  assert.deepEqual(Object.keys(prices.models).sort(), Object.keys(fixture).sort());
+});
+test('5.6 provider names resolve to their own prices and only Opus 5.6 has fast rates', () => {
+  const usage = { input_tokens: 1000, output_tokens: 1000 };
+  for (const family of ['sonnet', 'opus']) {
+    const model = 'anthropic/claude-' + family + '-5.6';
+    const line = calculate(model, usage, {}, true);
+    assert.equal(JSON.parse(line.price).id, 'claude-' + family + '-5-6');
+    const fast = calculate(model, usage, { speed: 'fast' }, true);
+    if (family === 'opus') assert.equal(fast.amount, 2 * line.amount);
+    else assert.equal(fast.reason, '快速模式未定价');
+  }
+});
 test('price boundaries use all prompt tokens and support returned provider names', () => {
-  assert.equal(Object.keys(prices.models).length, 14);
   const calc = (read) =>
     calculate(
       'anthropic/claude-haiku-5.5',
