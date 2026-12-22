@@ -11,9 +11,9 @@
 }
 :root {
   color-scheme: dark;
-  --accent: #3bff93;
+  --accent: #83c9a5;
   --on-accent: #07140e;
-  --green: #60efa5;
+  --green: #93d1b1;
   --canvas: #0d1011;
   --panel: #171b1d;
   --inset: #101415;
@@ -23,7 +23,7 @@
   --ink: #f2f6f5;
   --secondary: #c8d1d0;
   --muted: #9eaead;
-  --success-bg: #143528;
+  --success-bg: #20362c;
   --danger: #ff9292;
   --danger-bg: #401f25;
   accent-color: var(--accent);
@@ -199,7 +199,7 @@ pre {
 /* Entry */
 .login {
   min-height: 100dvh;
-  background: radial-gradient(ellipse 80% 50% at 50% 100%, #123125, transparent);
+  background: radial-gradient(ellipse 80% 50% at 50% 100%, #1a2c24, transparent);
   display: grid;
   place-items: center;
   position: relative;
@@ -456,7 +456,7 @@ select {
 }
 .btn.primary:hover:not(:disabled),
 .action:hover:not(:disabled) {
-  background: #73ffb1;
+  background: #9bd7b9;
 }
 .panel {
   min-width: 0;

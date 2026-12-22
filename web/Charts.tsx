@@ -6,7 +6,7 @@ import { useEffect, useRef, useState } from 'react';
 import { Activity } from 'lucide-react';
 import { time, compact, money, title, type Data } from './api';
 echarts.use([LineChart, PieChart, GridComponent, TooltipComponent, CanvasRenderer]);
-const colors = ['#3bff93', '#76baff', '#b69aff', '#ffca75', '#ff899f', '#97abae'];
+const colors = ['#83c9a5', '#76baff', '#b69aff', '#ffca75', '#ff899f', '#97abae'];
 const tooltip = {
   renderMode: 'richText',
   backgroundColor: '#242b2d',
@@ -99,8 +99,8 @@ export default function Charts({ o, days }: { o: Data; days: number }) {
                   lineStyle: { width: 2.5 },
                   areaStyle: {
                     color: new echarts.graphic.LinearGradient(0, 0, 0, 1, [
-                      { offset: 0, color: 'rgba(59, 255, 147, 0.32)' },
-                      { offset: 1, color: 'rgba(59, 255, 147, 0)' },
+                      { offset: 0, color: 'rgba(131, 201, 165, 0.32)' },
+                      { offset: 1, color: 'rgba(131, 201, 165, 0)' },
                     ]),
                   },
                 },

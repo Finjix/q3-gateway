@@ -23,9 +23,8 @@ export function Landscape() {
         const z = j / rows,
           step = spacing * (0.62 + 0.87 * z),
           size = 0.62 + 1.46 * z * z;
-        const green = Math.round(244 - 132 * Math.min(z, 1) ** 2);
-        ctx.fillStyle =
-          'rgb(' + Math.floor(45 * Math.max(0, 1 - z)) + ' ' + green + ' ' + Math.round(green * 0.57) + ')';
+        const lightness = 62 - 36 * Math.min(z, 1) ** 2;
+        ctx.fillStyle = `hsl(150 35% ${lightness}%)`;
         ctx.globalAlpha = Math.min(0.95, 0.21 + z * 1.6);
         ctx.beginPath();
         for (let i = -n; i <= n; i++) {
