@@ -6,7 +6,13 @@ import { useEffect, useRef, useState } from 'react';
 import { Activity } from 'lucide-react';
 import { time, compact, money, title, type Data } from './api';
 echarts.use([LineChart, PieChart, GridComponent, TooltipComponent, CanvasRenderer]);
-const colors = ['#20eb82', '#151816', '#079660', '#a2efc7', '#687c73', '#d6dfda'];
+const colors = ['#3bff93', '#76baff', '#b69aff', '#ffca75', '#ff899f', '#97abae'];
+const tooltip = {
+  renderMode: 'richText',
+  backgroundColor: '#242b2d',
+  borderColor: '#455052',
+  textStyle: { color: '#f2f6f5' },
+};
 function Plot({ option }: { option: Data }) {
   const el = useRef<HTMLDivElement>(null);
   useEffect(() => {
@@ -60,10 +66,10 @@ export default function Charts({ o, days }: { o: Data; days: number }) {
           <Plot
             option={{
               grid: { top: 27, right: 24, bottom: 35, left: 12, containLabel: true },
-              color: ['#00b961'],
+              color: [colors[0]],
               tooltip: {
+                ...tooltip,
                 trigger: 'axis',
-                renderMode: 'richText',
                 valueFormatter: (v: number) => (metric === 'cost' ? money(v) : v.toLocaleString()),
               },
               xAxis: {
@@ -71,16 +77,16 @@ export default function Charts({ o, days }: { o: Data; days: number }) {
                 boundaryGap: false,
                 axisLine: { show: false },
                 axisTick: { show: false },
-                axisLabel: { margin: 16, color: '#737a77', hideOverlap: true },
+                axisLabel: { margin: 16, color: '#9eaead', hideOverlap: true },
               },
               yAxis: {
                 type: 'value',
                 splitNumber: 4,
                 axisLabel: {
                   formatter: (n: number) => (metric === 'cost' ? money(n) : compact(n)),
-                  color: '#737a77',
+                  color: '#9eaead',
                 },
-                splitLine: { lineStyle: { color: '#ededea', type: 'dashed' } },
+                splitLine: { lineStyle: { color: '#343d40', type: 'dashed' } },
               },
               series: [
                 {
@@ -93,8 +99,8 @@ export default function Charts({ o, days }: { o: Data; days: number }) {
                   lineStyle: { width: 2.5 },
                   areaStyle: {
                     color: new echarts.graphic.LinearGradient(0, 0, 0, 1, [
-                      { offset: 0, color: '#3bff936b' },
-                      { offset: 1, color: '#3bff9300' },
+                      { offset: 0, color: 'rgba(59, 255, 147, 0.32)' },
+                      { offset: 1, color: 'rgba(59, 255, 147, 0)' },
                     ]),
                   },
                 },
@@ -114,7 +120,7 @@ export default function Charts({ o, days }: { o: Data; days: number }) {
             <Plot
               option={{
                 color: colors,
-                tooltip: { trigger: 'item', renderMode: 'richText' },
+                tooltip: { ...tooltip, trigger: 'item' },
                 series: [
                   {
                     type: 'pie',

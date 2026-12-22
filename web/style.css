@@ -10,24 +10,36 @@
     U+2000-206F, U+20AC, U+2122, U+2191, U+2193, U+2212, U+2215, U+FEFF, U+FFFD;
 }
 :root {
+  color-scheme: dark;
   --accent: #3bff93;
-  --green: #007f47;
-  --ink: #101311;
-  --line: #e4e8e5;
-  --muted: #686f6b;
+  --on-accent: #07140e;
+  --green: #60efa5;
+  --canvas: #0d1011;
+  --panel: #171b1d;
+  --inset: #101415;
+  --hover: #242b2d;
+  --selected: #30393b;
+  --line: #2b3234;
+  --ink: #f2f6f5;
+  --secondary: #c8d1d0;
+  --muted: #9eaead;
+  --success-bg: #143528;
+  --danger: #ff9292;
+  --danger-bg: #401f25;
+  accent-color: var(--accent);
   font:
     500 14px/1.55 Manrope,
     'PingFang SC',
     'Microsoft YaHei',
     sans-serif;
   color: var(--ink);
-  background: #f6f8f7;
+  background: var(--canvas);
   font-variant-numeric: tabular-nums;
   -webkit-font-smoothing: antialiased;
 }
 ::selection {
-  background: #a0ffca;
-  color: #080a09;
+  background: var(--accent);
+  color: var(--on-accent);
 }
 button,
 a {
@@ -70,7 +82,7 @@ button.hint:hover,
   color: var(--green);
 }
 :focus-visible {
-  outline: 2px solid #00bd61;
+  outline: 2px solid var(--green);
   outline-offset: 3px;
 }
 svg {
@@ -146,7 +158,7 @@ pre {
 }
 .loading svg,
 .chartEmpty svg {
-  color: #acb6b0;
+  color: var(--muted);
 }
 .icon,
 .copy {
@@ -158,13 +170,13 @@ pre {
 }
 .icon:hover,
 .copy:hover {
-  background: #e9eeeb;
+  background: var(--hover);
   color: var(--ink);
 }
 .hint,
 .copy {
   font-size: 13px;
-  color: #585f5b;
+  color: var(--secondary);
 }
 .copy {
   white-space: nowrap;
@@ -172,22 +184,22 @@ pre {
 .error,
 .warn {
   border-radius: 8px;
-  background: #edf7f1;
-  color: #215c3b;
+  background: var(--success-bg);
+  color: var(--green);
   padding: 10px 14px;
   margin: 16px 0;
   font-size: 13px;
   overflow-wrap: anywhere;
 }
 .error {
-  background: #fff1f0;
-  color: #b52626;
+  background: var(--danger-bg);
+  color: var(--danger);
 }
 
 /* Entry */
 .login {
   min-height: 100dvh;
-  background: white;
+  background: radial-gradient(ellipse 80% 50% at 50% 100%, #123125, transparent);
   display: grid;
   place-items: center;
   position: relative;
@@ -220,7 +232,6 @@ pre {
 .loginContent h1 {
   font-size: 32px;
   letter-spacing: -1px;
-  color: #080a09;
 }
 .loginContent h1.product {
   font-size: clamp(44px, 6.2vw, 102px);
@@ -228,7 +239,6 @@ pre {
   line-height: 1.15;
   letter-spacing: -0.059em;
   word-spacing: 0.045em;
-  color: #050605;
   margin: 0 0 clamp(18px, 2.1vw, 32px);
 }
 .product span {
@@ -239,8 +249,8 @@ pre {
   margin-left: 0.065em;
 }
 .loginContent .action {
-  background: #0a0c0b;
-  color: #fff;
+  background: var(--accent);
+  color: var(--on-accent);
   font-size: 16px;
   font-weight: 600;
   letter-spacing: 0.3px;
@@ -252,25 +262,19 @@ pre {
   width: 244px;
 }
 .action svg {
-  color: var(--accent);
   transition: transform 0.18s;
 }
-.action:hover:not(:disabled) {
-  background: var(--accent);
-  color: black;
-}
 .action:hover:not(:disabled) svg {
-  color: black;
   transform: translate(2px, -2px);
 }
 .cancel {
   font-size: 13px;
   justify-content: center;
-  color: #606864;
+  color: var(--muted);
   margin: 0 auto;
 }
 .cancel:hover {
-  color: black;
+  color: var(--ink);
 }
 .invite {
   display: grid;
@@ -325,8 +329,8 @@ aside {
   height: 100dvh;
   display: flex;
   flex-direction: column;
-  background: #101211;
-  color: white;
+  background: var(--inset);
+  border-right: 1px solid var(--line);
   padding: 0 15px;
   z-index: 15;
 }
@@ -343,14 +347,14 @@ nav {
 }
 nav small {
   margin: 29px 14px 11px;
-  color: #949c97;
+  color: var(--muted);
   font-size: 12px;
 }
 nav button {
   height: 42px;
   gap: 13px;
   padding: 0 14px;
-  color: #d0d4d1;
+  color: var(--secondary);
   border-radius: 8px;
   width: 100%;
   margin-bottom: 4px;
@@ -361,24 +365,24 @@ nav button svg {
 nav button:hover,
 .profile button:hover,
 aside .mobile:hover {
-  background: #252925;
-  color: white;
+  background: var(--hover);
+  color: var(--ink);
 }
 nav button.current {
   background: var(--accent);
-  color: #0a100d;
+  color: var(--on-accent);
   font-weight: 650;
 }
 .profile {
   padding: 20px 6px;
-  border-top: 1px solid #292e2b;
+  border-top: 1px solid var(--line);
   font-size: 13px;
   gap: 11px;
 }
 .profile small,
 .profile .icon,
 aside .mobile {
-  color: #a5ada7;
+  color: var(--muted);
 }
 .profile > div {
   flex: 1;
@@ -390,16 +394,12 @@ aside .mobile {
   width: 33px;
   height: 33px;
   border-radius: 50%;
-  background: #e2f8eb;
-  color: #194b30;
+  background: var(--success-bg);
+  color: var(--green);
   justify-content: center;
   font-weight: 700;
   flex: none;
   object-fit: cover;
-}
-.profile .avatar {
-  background: #2d4335;
-  color: var(--accent);
 }
 .workspace {
   min-width: 0;
@@ -423,46 +423,51 @@ aside .mobile {
 .btn,
 input,
 select {
-  border: 1px solid #dce1de;
+  border: 1px solid #455052;
   border-radius: 8px;
-  background: white;
-  color: #343b36;
+  background: var(--inset);
+  color: var(--ink);
   font-size: 13px;
   min-height: 38px;
   min-width: 0;
   padding: 8px 13px;
   max-width: 100%;
 }
+input::placeholder {
+  color: var(--muted);
+}
 select {
   max-width: 210px;
   cursor: pointer;
 }
 .btn {
+  background: var(--panel);
   font-weight: 600;
   justify-content: center;
 }
 .btn:hover {
-  background: #eff4f0;
+  background: var(--hover);
 }
 .btn.primary {
   background: var(--accent);
   border-color: transparent;
-  color: #080b09;
+  color: var(--on-accent);
   font-weight: 650;
 }
-.btn.primary:hover {
-  background: #21e580;
+.btn.primary:hover:not(:disabled),
+.action:hover:not(:disabled) {
+  background: #73ffb1;
 }
 .panel {
   min-width: 0;
-  background: white;
+  background: var(--panel);
   border: 1px solid var(--line);
   border-radius: 13px;
   padding: 22px 24px;
 }
 .userCount {
   font-size: 13px;
-  color: #49524c;
+  color: var(--secondary);
 }
 .userCount:hover {
   color: var(--green);
@@ -481,7 +486,7 @@ select {
 }
 .metricLabel {
   font-size: 13px;
-  color: #5e6561;
+  color: var(--secondary);
 }
 .metric strong {
   display: block;
@@ -501,7 +506,6 @@ select {
 .trendHeading select {
   min-height: 32px;
   font-size: 12px;
-  background: transparent;
   padding: 4px 8px;
 }
 .graphs {
@@ -541,12 +545,12 @@ select {
 .tabs {
   padding: 3px;
   border-radius: 8px;
-  background: #eef1ef;
+  background: var(--inset);
   gap: 2px;
   max-width: 100%;
   overflow: auto;
   font-size: 13px;
-  color: #59605c;
+  color: var(--muted);
 }
 .tabs button {
   padding: 6px 12px;
@@ -557,9 +561,8 @@ select {
 }
 .tabs .selected,
 .clientMode button[aria-pressed='true'] {
-  background: white;
-  box-shadow: 0 1px 3px #101f1417;
-  color: #161a17;
+  background: var(--selected);
+  color: var(--ink);
   font-weight: 650;
 }
 .tabs.small {
@@ -579,13 +582,12 @@ select {
   border-radius: 30px;
 }
 .period button:hover {
-  color: black;
-  background: #e9eeeb;
+  color: var(--ink);
+  background: var(--hover);
 }
 .period button.selected {
-  color: white;
-  background: #111412;
-  box-shadow: none;
+  color: var(--green);
+  background: var(--success-bg);
 }
 .clientAddress .clientMode {
   margin: 0;
@@ -602,7 +604,7 @@ select {
   gap: 14px;
   border: 1px solid var(--line);
   border-radius: 8px;
-  background: #f7faf8;
+  background: var(--inset);
   font-size: 13px;
 }
 .endpoint span {
@@ -637,7 +639,7 @@ select {
   width: 100%;
   overflow: auto;
   scrollbar-width: thin;
-  scrollbar-color: #d2d9d5 transparent;
+  scrollbar-color: #526061 transparent;
 }
 table {
   white-space: nowrap;
@@ -647,11 +649,11 @@ table {
 th,
 td {
   padding: 15px 16px;
-  border-top: 1px solid #edf0ee;
+  border-top: 1px solid var(--line);
 }
 th {
-  color: #666f68;
-  background: #fafbfa;
+  color: var(--muted);
+  background: var(--inset);
   font-size: 12px;
   font-weight: 550;
 }
@@ -663,34 +665,34 @@ td small {
   margin-top: 3px;
 }
 tbody tr:hover {
-  background: #f8fcf9;
+  background: var(--hover);
 }
 .ops {
   font-size: 12px;
   gap: 13px;
 }
 .ops button {
-  color: #383e3b;
+  color: var(--secondary);
 }
 .ops .danger,
 .danger {
-  color: #bf3535;
+  color: var(--danger);
 }
 .tag {
   display: inline-block;
   padding: 4px 8px;
   border-radius: 6px;
-  background: #f2f5f3;
-  color: #545e58;
+  background: var(--selected);
+  color: var(--secondary);
   font-size: 12px;
 }
 .tag.active {
-  color: #087c44;
-  background: #dcfbea;
+  color: var(--green);
+  background: var(--success-bg);
 }
 .tag.blocked {
-  color: #aa2929;
-  background: #fff1f0;
+  color: var(--danger);
+  background: var(--danger-bg);
 }
 .logLink {
   color: var(--green);
@@ -726,7 +728,7 @@ tbody tr:hover {
   position: fixed;
   inset: 0;
   z-index: 20;
-  background: #0b100d54;
+  background: #030506ad;
   backdrop-filter: blur(3px);
 }
 .overlay {
@@ -740,8 +742,9 @@ tbody tr:hover {
   max-height: 92dvh;
   overflow-y: auto;
   padding: 26px;
-  background: white;
-  box-shadow: 0 20px 60px #12191024;
+  background: var(--panel);
+  border: 1px solid var(--line);
+  box-shadow: 0 20px 60px #0007;
   border-radius: 16px;
 }
 .formLabel {
@@ -912,7 +915,7 @@ tbody tr:hover {
 }
 .code {
   position: relative;
-  background: #111412;
+  background: var(--canvas);
   color: #e1f7e9;
   border-radius: 10px;
   font-size: 13px;
@@ -922,8 +925,8 @@ tbody tr:hover {
   position: absolute;
   right: 10px;
   top: 10px;
-  background: #303633;
-  color: white;
+  background: var(--selected);
+  color: var(--ink);
 }
 .code pre {
   white-space: pre-wrap;

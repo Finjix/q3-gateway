@@ -138,7 +138,7 @@ function Login({ reload, invite }: { reload: () => void; invite?: Data }) {
   }, [info]);
   return (
     <div className="login">
-      <Brand />
+      <Brand dark />
       <Landscape />
       <main className="loginContent">
         {invite ? (
