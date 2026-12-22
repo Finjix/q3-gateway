@@ -1,6 +1,12 @@
 import type { Config } from './config.js';
 import { day, fail, token, type Row, type Store } from './store.js';
 const accounts = 'https://accounts.feishu.cn';
+const spendReminders = [
+  '小薯用肉垫轻轻拍了拍你 🐾\n今天的 Claude 用量有点多啦，记得瞄一眼「使用明细」喵～',
+  '小薯叼来一张小纸条 🐟\n今天 Claude 用得有点多，瞧瞧有没有任务还在偷偷加餐喵？',
+  '喵呜～今天 Claude 用得有点多啦 🐈\n跟小薯一起伸个懒腰，让 Claude 也打个盹吧～',
+];
+
 type Pending = {
   device: string;
   expires: number;
@@ -34,7 +40,7 @@ export class Feishu {
   clean() {
     for (const [id, p] of this.pending) if (p.expires < Date.now()) this.pending.delete(id);
   }
-  async sendSpendReminder(chatId: string, oid: string, date: string, uuid: string) {
+  async sendSpendReminder(chatId: string, oid: string, date: string, uuid: string, sequence: number) {
     if (!/^ou_[\w-]+$/.test(oid)) throw Error('无效的飞书用户 ID');
     const auth = await this.call(
       accounts + '/oauth/v3/token',
@@ -48,9 +54,8 @@ export class Feishu {
     );
     if (!auth.access_token || auth.code) throw Error('无法获取飞书机器人凭证');
     if (date !== day()) throw Error('提醒已跨日');
-    const text =
-      `<at user_id="${oid}"></at> 小薯伸出爪爪，轻轻拍了拍你 🐾\n` +
-      '今天的 Claude 用量有点多啦，记得瞄一眼「使用明细」喵～';
+    const reminder = spendReminders[(sequence - 1) % spendReminders.length];
+    const text = `<at user_id="${oid}"></at> ${reminder}`;
     const res = await this.http('https://open.feishu.cn/open-apis/im/v1/messages?receive_id_type=chat_id', {
       method: 'POST',
       redirect: 'error',

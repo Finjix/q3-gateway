@@ -65,8 +65,10 @@ export class SpendAlerts {
     try {
       const now = Date.now();
       // Keep all retries inside Feishu's one-hour UUID deduplication window.
+      // Rotate by alert insertion order so retries reuse the same wording, even after a restart.
       const due = this.db.all(
-        `SELECT a.day,a.user_id,a.attempts,u.oid FROM spend_alerts a JOIN users u ON u.id=a.user_id
+        `SELECT a.rowid AS sequence,a.day,a.user_id,a.attempts,u.oid
+         FROM spend_alerts a JOIN users u ON u.id=a.user_id
          WHERE a.day=? AND a.chat_id=? AND a.sent_at IS NULL AND a.next_at<=? AND a.created>? AND u.enabled=1`,
         day(now),
         this.chatId,
@@ -84,7 +86,7 @@ export class SpendAlerts {
           row.attempts,
         );
         if (!claim.changes) continue;
-        const job = this.deliver(row.day, row.user_id, row.oid);
+        const job = this.deliver(row.day, row.user_id, row.oid, row.sequence);
         this.pending.add(job);
         void job.finally(() => this.pending.delete(job));
       }
@@ -93,9 +95,10 @@ export class SpendAlerts {
     }
   }
 
-  private async deliver(date: string, userId: number, oid: string) {
+  private async deliver(date: string, userId: number, oid: string, sequence: number) {
     try {
-      await this.feishu.sendSpendReminder(this.chatId, oid, date, `q3-spend-${date}-${userId}`);
+      const uuid = `q3-spend-${date}-${userId}`;
+      await this.feishu.sendSpendReminder(this.chatId, oid, date, uuid, sequence);
       this.db.run(
         'UPDATE spend_alerts SET sent_at=?,next_at=NULL WHERE day=? AND user_id=?',
         Date.now(),

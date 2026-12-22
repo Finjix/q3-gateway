@@ -119,6 +119,24 @@ test('only costs strictly above $200 trigger one real mention per user across ke
   assert.equal(db.one('SELECT count(*) n FROM spend_alerts WHERE sent_at IS NOT NULL').n, 2);
 });
 
+test('three cat reminders rotate in order without disclosing the threshold or spend', async (t) => {
+  const { key, send, messages } = setup(t);
+  const users = ['ou_first', 'ou_second', 'ou_third', 'ou_fourth'];
+  for (const oid of users) await send(key(oid), usd200 + 1);
+  assert.equal(messages.length, users.length);
+  const reminders = messages.map(({ payload }, i) => {
+    const text = JSON.parse(payload.content).text;
+    const mention = `<at user_id="${users[i]}"></at> `;
+    assert.ok(text.startsWith(mention));
+    const reminder = text.slice(mention.length);
+    for (const word of ['小薯', 'Claude', '有点多', '喵']) assert.ok(reminder.includes(word));
+    assert.doesNotMatch(reminder, /\d|\$|USD|美元|美金|费用|花费|超额|超过|<at/i);
+    return reminder;
+  });
+  assert.equal(new Set(reminders.slice(0, 3)).size, 3);
+  assert.equal(reminders[3], reminders[0]);
+});
+
 test('daily totals reset at Beijing midnight and sending can be disabled entirely', async (t) => {
   t.mock.timers.enable({ apis: ['Date'], now: Date.parse('2026-12-22T15:59:59Z') });
   const { key, send, messages } = setup(t);
@@ -154,10 +172,12 @@ test('restart preserves today’s earlier spend and retries failed sends with th
   const c = setup(t, conf);
   await c.send(secret, 1);
   assert.equal(c.messages.length, 0);
+  await c.send(c.key('ou_other'), usd200 + 1);
+  assert.equal(c.messages.length, 1);
   t.mock.timers.tick(60_000);
   await settled();
-  assert.equal(c.messages.length, 1);
-  assert.equal(c.messages[0].payload.uuid, b.messages[0].payload.uuid);
+  assert.equal(c.messages.length, 2);
+  assert.deepEqual(c.messages[1].payload, b.messages[0].payload);
   await c.app.close();
   const d = setup(t, conf);
   await d.send(secret, 1);
