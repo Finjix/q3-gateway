@@ -5,7 +5,7 @@ import { tmpdir } from 'node:os';
 import { join } from 'node:path';
 import { buildApp } from '../dist/server/app.js';
 import { Store, day } from '../dist/server/store.js';
-import { encrypt } from '../web/secure.ts';
+import { encrypt, revealRequest } from '../web/secure.ts';
 const c = {
   host: '10.9.168.64',
   port: 11451,
@@ -55,12 +55,13 @@ function setup(
   const patch = (path, cookie, body) => req('/api/' + path, cookie, body, 'PATCH');
   return { app, db, admin, user, other, req, key, patch };
 }
-test('settings are admin-only, never reveal credentials and reject empty or stale writes', async (t) => {
+test('settings status and updates are admin-only, omit credentials and reject empty or stale writes', async (t) => {
   const { db, admin, user, req, patch } = setup(t);
   const pending = 'q3_sid=' + db.login(info('pending'));
   for (const who of ['', user, pending]) {
     const expected = who ? 403 : 401;
     assert.equal((await req('/api/settings', who)).statusCode, expected);
+    assert.equal((await req('/api/settings/reveal', who, {})).statusCode, expected);
     assert.equal((await patch('settings', who, {})).statusCode, expected);
   }
   const state = (await req('/api/settings', admin)).json();
@@ -97,6 +98,73 @@ test('settings are admin-only, never reveal credentials and reject empty or stal
     db.all('SELECT * FROM settings'),
   ]);
   for (const secret of [c.upstream, c.inviteCode, inviteCode]) assert.ok(!stored.includes(secret));
+});
+
+test('explicit reveal is encrypted for one admin session, field and settings version', async (t) => {
+  const { db, admin, req, patch } = setup(t);
+  const otherSession = 'q3_sid=' + db.login(info('admin'));
+  const { publicKey, version } = (await req('/api/settings', admin)).json();
+  const reveal = (packet, cookie = admin) => req('/api/settings/reveal', cookie, packet);
+  const first = revealRequest(publicKey, version, 'upstreamKey');
+  assert.equal((await reveal(first.packet, otherSession)).statusCode, 400);
+  assert.equal((await reveal(revealRequest(publicKey, version, 'unknown').packet)).statusCode, 400);
+  assert.equal(
+    (await reveal(encrypt(publicKey, 'settings', { version, field: 'upstreamKey' }))).statusCode,
+    400,
+  );
+  assert.equal((await patch('settings', admin, first.packet)).statusCode, 400);
+  const response = await reveal(first.packet);
+  assert.equal(response.statusCode, 200);
+  assert.equal(response.headers['cache-control'], 'no-store');
+  assert.equal(first.read(response.json()), c.upstream);
+  const second = revealRequest(publicKey, version, 'inviteCode');
+  assert.throws(() => second.read(response.json()));
+  const invite = await reveal(second.packet);
+  assert.equal(second.read(invite.json()), c.inviteCode);
+  const inviteCode = '新邀请码-2026';
+  const change = await patch('settings', admin, encrypt(publicKey, 'settings', { version, inviteCode }));
+  assert.equal(change.statusCode, 200);
+  assert.equal((await reveal(second.packet)).statusCode, 409);
+  const fresh = revealRequest(publicKey, change.json().version, 'inviteCode');
+  const rotated = await reveal(fresh.packet);
+  assert.equal(fresh.read(rotated.json()), inviteCode);
+  const audit = db.all('SELECT * FROM audit');
+  assert.equal(audit.filter((event) => event.action.startsWith('settings:reveal:')).length, 3);
+  const stored = JSON.stringify([
+    response.json(),
+    invite.json(),
+    rotated.json(),
+    audit,
+    db.all('SELECT * FROM settings'),
+  ]);
+  for (const secret of [c.upstream, c.inviteCode, inviteCode]) assert.ok(!stored.includes(secret));
+});
+
+test('legacy invites stay valid and only a verified shared code can populate the encrypted copy', (t) => {
+  const folder = mkdtempSync(join(tmpdir(), 'q3-invite-'));
+  t.after(() => rmSync(folder, { recursive: true, force: true }));
+  const conf = { ...c, db: join(folder, 'gateway.sqlite') };
+  let db = new Store(conf);
+  db.db.exec('ALTER TABLE settings DROP COLUMN invite_box');
+  db.db.close();
+  db = new Store({ ...conf, inviteCode: 'ignored' });
+  const sid = db.login(info('admin'));
+  const read = () => {
+    const request = revealRequest(db.settings.publicKey(sid), 0, 'inviteCode');
+    return request.read(db.settings.reveal(1, request.packet, sid));
+  };
+  assert.equal(db.settings.status().inviteConfigured, true);
+  assert.equal(db.settings.status().inviteReadable, false);
+  assert.throws(() => read(), /无法显示/);
+  assert.throws(() => db.activate(1, 'wrong'), /不正确/);
+  assert.equal(db.one('SELECT invite_box FROM settings').invite_box, null);
+  db.activate(1, ' ' + c.inviteCode + ' ');
+  assert.equal(read(), c.inviteCode);
+  db.db.close();
+  db = new Store(conf);
+  assert.equal(read(), c.inviteCode);
+  assert.equal(db.settings.status().version, 0);
+  db.db.close();
 });
 
 test('rejected keys do not replace settings, valid keys switch models and authorization immediately', async (t) => {
@@ -148,7 +216,12 @@ test('fresh install requires the named initial administrator and fails closed un
   assert.equal((await req('/api/auth/setup', admin, packet)).statusCode, 200);
   assert.equal((await req('/api/auth/setup', admin, packet)).statusCode, 403);
   assert.equal((await me(admin)).needsSetup, true);
-  assert.equal((await req('/api/settings', admin)).json().upstreamConfigured, false);
+  const state = (await req('/api/settings', admin)).json();
+  assert.equal(state.upstreamConfigured, false);
+  const invite = revealRequest(state.publicKey, state.version, 'inviteCode');
+  assert.equal(invite.read((await req('/api/settings/reveal', admin, invite.packet)).json()), 'invite-test');
+  const missing = revealRequest(state.publicKey, state.version, 'upstreamKey');
+  assert.equal((await req('/api/settings/reveal', admin, missing.packet)).statusCode, 409);
   assert.equal((await req('/api/auth/invite', user, { code: 'invite-test' })).statusCode, 200);
   const hdr = { 'x-api-key': (await key()).secret };
   assert.equal((await req('/v1/messages', '', { model: 'claude-opus-5' }, 'POST', hdr)).statusCode, 503);

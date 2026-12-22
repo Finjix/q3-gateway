@@ -39,30 +39,44 @@ export class Settings {
   ) {
     this.#key = storageKey(c.db);
     db.db.exec(
-      'CREATE TABLE IF NOT EXISTS settings (id INTEGER PRIMARY KEY CHECK(id=1),upstream TEXT,invite TEXT,version INTEGER NOT NULL DEFAULT 0)',
+      'CREATE TABLE IF NOT EXISTS settings (id INTEGER PRIMARY KEY CHECK(id=1),upstream TEXT,invite TEXT,invite_box TEXT,version INTEGER NOT NULL DEFAULT 0)',
     );
+    if (!db.all('PRAGMA table_info(settings)').some((col) => col.name === 'invite_box'))
+      db.db.exec('ALTER TABLE settings ADD COLUMN invite_box TEXT');
     const saved = db.one('SELECT upstream FROM settings WHERE id=1');
     // Import only once. Existing settings always take precedence over legacy env values.
     if (!saved) {
       const key = c.upstream?.trim() || '';
       const invite = c.inviteCode?.trim();
+      const digest = invite ? inviteDigest(invite) : null;
       db.run(
-        'INSERT INTO settings(id,upstream,invite) VALUES(1,?,?)',
+        'INSERT INTO settings(id,upstream,invite,invite_box) VALUES(1,?,?,?)',
         key ? this.seal(key) : null,
-        invite ? inviteDigest(invite) : null,
+        digest,
+        invite ? this.seal(digest + ':' + invite) : null,
       );
       this.#upstream = key;
     } else if (saved.upstream) {
-      const blob = decode(saved.upstream);
-      const n = nacl.secretbox.nonceLength;
-      const value = blob.length > n && nacl.secretbox.open(blob.subarray(n), blob.subarray(0, n), this.#key);
-      if (value) this.#upstream = Buffer.from(value).toString();
-      else console.warn('上游 Key 无法解密，请在管理后台重新设置');
+      this.#upstream = this.unseal(saved.upstream);
+      if (!this.#upstream) console.warn('上游 Key 无法解密，请在管理后台重新设置');
     }
   }
   private seal(value: string) {
     const nonce = randomBytes(nacl.secretbox.nonceLength);
     return encode(Buffer.concat([nonce, nacl.secretbox(Buffer.from(value), nonce, this.#key)]));
+  }
+  private unseal(sealed: string) {
+    const blob = decode(sealed);
+    const n = nacl.secretbox.nonceLength;
+    const value = blob.length > n && nacl.secretbox.open(blob.subarray(n), blob.subarray(0, n), this.#key);
+    return value ? Buffer.from(value).toString() : '';
+  }
+  // Bind the display copy to the active digest, even after a rollback to a hash-only build.
+  private inviteValue(row: Row) {
+    if (!row.invite || !row.invite_box) return '';
+    const value = this.unseal(row.invite_box);
+    const prefix = row.invite + ':';
+    return value.startsWith(prefix) ? value.slice(prefix.length) : '';
   }
   get upstream() {
     return this.#upstream;
@@ -74,11 +88,16 @@ export class Settings {
     return encode(nacl.box.keyPair.fromSecretKey(this.sessionKey(sid)).publicKey);
   }
   status() {
-    const r = this.db.one('SELECT version,invite IS NOT NULL AS configured FROM settings WHERE id=1')!;
-    return { version: r.version, upstreamConfigured: !!this.#upstream, inviteConfigured: !!r.configured };
+    const r = this.db.one('SELECT version,invite,invite_box FROM settings WHERE id=1')!;
+    return {
+      version: r.version,
+      upstreamConfigured: !!this.#upstream,
+      inviteConfigured: !!r.invite,
+      inviteReadable: !!this.inviteValue(r),
+    };
   }
   // Encrypted form submissions. Bind a packet to its purpose and reject stale settings.
-  open(packet: Row, purpose: 'invite' | 'setup' | 'settings', sid: string): Row {
+  open(packet: Row, purpose: 'invite' | 'setup' | 'settings' | 'reveal', sid: string): Row {
     let payload;
     try {
       const bytes = nacl.box.open(
@@ -92,6 +111,19 @@ export class Settings {
     if (!payload || payload.purpose !== purpose) fail(400, '提交无效，请刷新后重试');
     return payload;
   }
+  reveal(actor: number, packet: Row, sid: string) {
+    const { field, version } = this.open(packet, 'reveal', sid);
+    if (field !== 'upstreamKey' && field !== 'inviteCode') fail(400, '请选择有效的设置项');
+    const row = this.db.one('SELECT version,invite,invite_box FROM settings WHERE id=1')!;
+    if (version !== row.version) fail(409, '设置已更新，请刷新后重试');
+    const value = field === 'upstreamKey' ? this.#upstream : this.inviteValue(row);
+    if (!value) fail(409, '当前值无法显示，请重新保存');
+    const nonce = randomBytes(nacl.box.nonceLength);
+    const message = Buffer.from(JSON.stringify({ value }));
+    const box = nacl.box(message, nonce, decode(packet.sender), this.sessionKey(sid));
+    this.db.audit(actor, 'settings:reveal:' + field, 1);
+    return { nonce: encode(nonce), box: encode(box) };
+  }
   canSetup(id: number) {
     return (
       !this.status().inviteConfigured &&
@@ -103,7 +135,8 @@ export class Settings {
     );
   }
   verify(code: unknown) {
-    const digest = this.db.one('SELECT invite FROM settings WHERE id=1')!.invite;
+    const row = this.db.one('SELECT invite,invite_box FROM settings WHERE id=1')!;
+    const digest = row.invite;
     if (!digest) fail(403, '请等待管理员设置邀请码');
     const [salt, expected] = digest.split('.');
     if (
@@ -112,6 +145,13 @@ export class Settings {
       !timingSafeEqual(scryptSync(code.trim(), decode(salt), 32), decode(expected))
     )
       fail(403, '邀请码不正确，请重新输入');
+    // Legacy databases have only a digest. Migrate only after successful verification.
+    if (!this.inviteValue(row))
+      this.db.run(
+        'UPDATE settings SET invite_box=? WHERE id=1 AND invite=?',
+        this.seal(digest + ':' + code.trim()),
+        digest,
+      );
   }
   prepare(data: Row) {
     const { version, upstreamKey, inviteCode } = data;
@@ -145,9 +185,11 @@ export class Settings {
     this.db.transaction(() => {
       if (setup && (!this.canSetup(actor) || !digest || sealed)) fail(403, '不允许初始化邀请码');
       const result = this.db.run(
-        'UPDATE settings SET upstream=coalesce(?,upstream), invite=coalesce(?,invite), version=version+1 WHERE id=1 AND version=?',
+        `UPDATE settings SET upstream=coalesce(?,upstream), invite=coalesce(?,invite),
+         invite_box=coalesce(?,invite_box), version=version+1 WHERE id=1 AND version=?`,
         sealed,
         digest,
+        inviteCode ? this.seal(digest + ':' + inviteCode) : null,
         version,
       );
       if (!result.changes) fail(409, '设置已更新，请刷新后重试');

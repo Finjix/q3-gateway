@@ -775,6 +775,26 @@ tbody tr:hover {
 .settingsPanel h2 {
   font-size: 16px;
 }
+.currentValue {
+  display: flex;
+  align-items: center;
+  gap: 10px;
+  margin-top: 12px;
+  color: var(--muted);
+  font-size: 13px;
+}
+.currentValue span {
+  flex: none;
+}
+.currentValue code {
+  color: var(--secondary);
+  overflow-wrap: anywhere;
+  white-space: pre-wrap;
+  user-select: all;
+}
+.currentValue + .settingForm {
+  margin-top: 8px;
+}
 .settingForm {
   display: flex;
   gap: 12px;

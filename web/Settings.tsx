@@ -1,9 +1,80 @@
-import { useState } from 'react';
+import { useEffect, useState, type ReactNode } from 'react';
 import { Check, Eye, EyeOff, KeyRound, LoaderCircle, Ticket } from 'lucide-react';
 import { api, type Data } from './api';
-import { encrypt } from './secure';
+import { encrypt, revealRequest } from './secure';
 
 type Field = 'upstreamKey' | 'inviteCode';
+
+function CurrentValue({ field, label, settings }: { field: Field; label: string; settings: Data }) {
+  const [visible, setVisible] = useState(false);
+  const [current, setCurrent] = useState('');
+  const [error, setError] = useState('');
+  useEffect(() => {
+    if (!visible) return;
+    let active = true;
+    const hide = () => {
+      setVisible(false);
+      setCurrent('');
+    };
+    const timer = window.setTimeout(hide, 30000);
+    document.addEventListener('visibilitychange', hide);
+    async function load() {
+      try {
+        const request = revealRequest(settings.publicKey, settings.version, field);
+        const response = await api('settings/reveal', request.packet);
+        if (active) setCurrent(request.read(response));
+      } catch (e: any) {
+        if (active) {
+          hide();
+          setError(e.message || '读取失败，请重试');
+        }
+      }
+    }
+    void load();
+    return () => {
+      active = false;
+      clearTimeout(timer);
+      document.removeEventListener('visibilitychange', hide);
+    };
+  }, [visible, settings.publicKey, settings.version, field]);
+  if (field === 'inviteCode' && !settings.inviteReadable)
+    return <p className="note">当前邀请码仍有效。重新保存或下次验证成功后，刷新即可查看。</p>;
+  const action = (visible ? '隐藏当前' : '查看当前') + label;
+  return (
+    <>
+      <div className="currentValue">
+        <span>当前值</span>
+        <code>{current || '••••••••'}</code>
+        <button
+          type="button"
+          className="icon"
+          title={action}
+          aria-label={action}
+          onClick={() => {
+            setError('');
+            setCurrent('');
+            setVisible(!visible);
+          }}
+        >
+          {visible ? (
+            current ? (
+              <EyeOff size={17} />
+            ) : (
+              <LoaderCircle className="animate-spin" size={17} />
+            )
+          ) : (
+            <Eye size={17} />
+          )}
+        </button>
+      </div>
+      {error && (
+        <div role="alert" className="error">
+          {error}
+        </div>
+      )}
+    </>
+  );
+}
 
 export default function Settings({ value, saved }: { value: Data; saved: (v: Data) => void }) {
   const [busy, setBusy] = useState<Field>();
@@ -40,7 +111,9 @@ export default function Settings({ value, saved }: { value: Data; saved: (v: Dat
             setBusy(undefined);
           }
         }}
-      />
+      >
+        {configured && <CurrentValue key={value.version} field={key} label={label} settings={value} />}
+      </Setting>
     );
   }
   return (
@@ -62,6 +135,7 @@ function Setting({
   submit,
   reset,
   Icon,
+  children,
 }: {
   label: string;
   upstream: boolean;
@@ -73,6 +147,7 @@ function Setting({
   submit: (text: string) => Promise<boolean>;
   reset: () => void;
   Icon: typeof KeyRound;
+  children: ReactNode;
 }) {
   const [text, set] = useState('');
   const [show, reveal] = useState(false);
@@ -95,6 +170,7 @@ function Setting({
           {configured ? (online ? '已连接' : '已配置') : '未配置'}
         </span>
       </div>
+      {children}
       <div className="settingForm">
         <div className="settingInput">
           <input
@@ -113,15 +189,17 @@ function Setting({
               reset();
             }}
           />
-          <button
-            className="icon"
-            type="button"
-            disabled={disabled || !text}
-            aria-label={(show ? '隐藏' : '显示') + label}
-            onClick={() => reveal(!show)}
-          >
-            {show ? <EyeOff size={17} /> : <Eye size={17} />}
-          </button>
+          {text && (
+            <button
+              className="icon"
+              type="button"
+              disabled={disabled}
+              aria-label={(show ? '隐藏新' : '显示新') + label}
+              onClick={() => reveal(!show)}
+            >
+              {show ? <EyeOff size={17} /> : <Eye size={17} />}
+            </button>
+          )}
         </div>
         <button className="btn primary" disabled={!text.trim() || disabled} type="submit">
           {pending ? <LoaderCircle size={16} className="animate-spin" /> : null}

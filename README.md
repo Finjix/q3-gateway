@@ -90,8 +90,10 @@ claude
 
 ## 管理员
 
-- 在「网关设置」分别修改上游 Key 和邀请码。网关使用新 Key 查询 `https://lumos.diandian.info/winky/claude/v1/models`，验证成功才会替换旧 Key。新请求立即使用新 Key，正在执行的请求不受影响。邀请码区分大小写，只影响尚未验证的账号。两项均不回显。
-- 邀请码以加盐哈希保存，上游 Key 加密存入 SQLite。在 Windows 上，`data/gateway.sqlite.key` 由 [Windows 数据保护](https://learn.microsoft.com/en-us/dotnet/api/system.security.cryptography.dataprotectionscope) 绑定到运行网关的账号。同机恢复时请保留该文件并使用原账号。迁移到新电脑或新 Windows 账号时，保留完整备份，在新副本中不带上该文件，启动后由管理员重新填写上游 Key。
+- 在「网关设置」分别修改上游 Key 和邀请码。网关使用新 Key 查询 `https://lumos.diandian.info/winky/claude/v1/models`，验证成功才会替换旧 Key。新请求立即使用新 Key，正在执行的请求不受影响。邀请码区分大小写，只影响尚未验证的账号。
+- 已验证的管理员可点击「当前值」旁的眼睛查看对应内容。切换标签页或 30 秒后自动隐藏。服务端只在点击时加密返回所选项，审计记录包含查看人、时间和字段名。请仅在可信内网和设备上查看，HTTP 页面和会话仍可能被劫持。
+- 邀请码以加盐哈希校验，另将邀请码和上游 Key 加密存入 SQLite。旧版只有邀请码摘要，原码继续有效。管理员重新保存或下次成员成功验证邀请码后，系统会补存加密副本，刷新设置页即可查看。
+- 在 Windows 上，`data/gateway.sqlite.key` 由 [Windows 数据保护](https://learn.microsoft.com/en-us/dotnet/api/system.security.cryptography.dataprotectionscope) 绑定到运行网关的账号。同机恢复时请保留该文件并使用原账号。迁移到新电脑或新 Windows 账号时，保留完整备份，在新副本中不带上该文件，启动后由管理员重新填写上游 Key。邀请码可按上述方式恢复显示。
 - 在「用户管理」中为已登录成员授予或撤销管理员权限。最后一个启用中的管理员受到保护。停用账号将注销其网页会话，并拒绝其全部 Key 的后续请求。恢复时原先启用的 Key 会重新生效。
 - 在「全局密钥」中可强制停用或撤销他人密钥。撤销不可恢复，历史用量保留。密钥没有自动过期时间，平台未自动同步企业通讯录。成员离职、转岗或撤出飞书应用范围时，管理员应同步停用网关账号或撤销密钥。
 - 在「请求日志」按用户、Key、模型、状态、北京时间筛选。在「费用统计」按用户、密钥、模型或日期分组。导出 CSV 采用当前筛选条件和排序，包含所有页。

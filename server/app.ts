@@ -289,6 +289,9 @@ export function buildApp(c: Config, http: typeof fetch = fetch) {
     admin(r);
     return settings(r);
   });
+  app.post('/api/settings/reveal', { bodyLimit: 4096 }, async (r) =>
+    db.settings.reveal(admin(r).id, body(r), session(r)),
+  );
   app.patch('/api/settings', { bodyLimit: 16384 }, async (r) => {
     admin(r);
     const change = db.settings.prepare(db.settings.open(body(r), 'settings', session(r)));
