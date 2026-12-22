@@ -95,38 +95,13 @@ export function Snippets({ base, secret = '替换为你的 Q3 Key' }: { base: st
   );
 }
 type Desktop = { fingerprint: string };
-type Connection = {
-  desktop?: Desktop;
-  url: string;
-  showDesktop: boolean;
-  switchMode: (desktop: boolean) => void;
-};
-export function ClientAddress({ connection, children }: { connection: Connection; children?: ReactNode }) {
-  const { desktop, url, showDesktop, switchMode } = connection;
-  const selected = showDesktop && desktop;
-  const client = selected ? 'Claude Desktop' : 'Claude Code';
+export function ClientAddress({ url, children }: { url: string; children?: ReactNode }) {
   return (
-    <div className="clientAddress">
-      <div className="between wrap">
-        {desktop ? (
-          <div className="tabs clientMode" role="group" aria-label="选择客户端">
-            <button aria-pressed={showDesktop} onClick={() => switchMode(true)}>
-              <Monitor size={15} /> Claude Desktop
-            </button>
-            <button aria-pressed={!showDesktop} onClick={() => switchMode(false)}>
-              <Terminal size={15} /> Claude Code
-            </button>
-          </div>
-        ) : (
-          <strong>Claude Code</strong>
-        )}
-        {children}
-      </div>
-      <div className="endpoint">
-        <span>{selected ? 'Gateway base URL' : 'ANTHROPIC_BASE_URL'}</span>
-        <code>{url}</code>
-        <CopyButton key={client} value={url} label="复制" name={'复制 ' + client + ' 地址'} />
-      </div>
+    <div className="endpoint">
+      <span>网关地址</span>
+      <code>{url}</code>
+      <CopyButton value={url} label="复制" name="复制网关地址" />
+      {children}
     </div>
   );
 }
@@ -186,36 +161,34 @@ function DesktopGuide() {
     </>
   );
 }
-export function Guide({ models = [], connection }: { models?: string[]; connection: Connection }) {
-  const { desktop, url, showDesktop } = connection;
+export function Guide({ models = [], desktop, url }: { models?: string[]; desktop?: Desktop; url: string }) {
   return (
     <div className="guide">
-      <ClientAddress connection={connection} />
-      {desktop && <CertificateGuide desktop={desktop} />}
-      {desktop && showDesktop ? (
-        <DesktopGuide />
-      ) : (
+      <ClientAddress url={url} />
+      {desktop && (
         <>
-          <h3>
-            <Terminal />
-            配置 Claude Code
-          </h3>
-          <p>在「我的密钥」创建密钥，填入以下配置。</p>
-          <Snippets base={url} />
-          <h3>
-            <CircleHelp />
-            检查连接
-          </h3>
-          <p>
-            在{' '}
-            <a href="https://code.claude.com/docs/zh-CN/quickstart" target="_blank" rel="noreferrer">
-              Claude Code
-            </a>{' '}
-            中用 <code>/status</code> 检查连接，<code>/model</code> 切换模型。
-          </p>
-          <p className="note">如提示证书不受信任，请核对并安装网关根证书，重新打开终端。</p>
+          <CertificateGuide desktop={desktop} />
+          <DesktopGuide />
         </>
       )}
+      <h3>
+        <Terminal />
+        配置 Claude Code
+      </h3>
+      <p>在「我的密钥」创建密钥，填入以下配置。</p>
+      <Snippets base={url} />
+      <h3>
+        <CircleHelp />
+        检查连接
+      </h3>
+      <p>
+        在{' '}
+        <a href="https://code.claude.com/docs/zh-CN/quickstart" target="_blank" rel="noreferrer">
+          Claude Code
+        </a>{' '}
+        中用 <code>/status</code> 检查连接，<code>/model</code> 切换模型。
+      </p>
+      <p className="note">如提示证书不受信任，请核对并安装网关根证书，重新打开终端。</p>
       {models.length > 0 && (
         <details>
           <summary>可用模型 · {models.length}</summary>

@@ -559,8 +559,7 @@ select {
   white-space: nowrap;
   flex: 1;
 }
-.tabs .selected,
-.clientMode button[aria-pressed='true'] {
+.tabs .selected {
   background: var(--selected);
   color: var(--ink);
   font-weight: 650;
@@ -589,14 +588,7 @@ select {
   color: var(--green);
   background: var(--success-bg);
 }
-.clientAddress .clientMode {
-  margin: 0;
-}
-.clientMode button[aria-pressed='true'] svg {
-  color: var(--green);
-}
 .endpoint {
-  margin-top: 14px;
   padding: 8px 12px 8px 16px;
   display: grid;
   align-items: center;
@@ -606,6 +598,10 @@ select {
   border-radius: 8px;
   background: var(--inset);
   font-size: 13px;
+}
+.content > .endpoint {
+  grid-template-columns: auto minmax(0, 1fr) auto auto;
+  background: var(--panel);
 }
 .endpoint span {
   color: var(--muted);
@@ -617,8 +613,11 @@ select {
 .endpoint .copy {
   color: var(--green);
 }
-.dialog .clientAddress {
+.dialog .endpoint {
   margin: 20px 0 12px;
+}
+.dialog details {
+  margin-top: 16px;
 }
 .filters {
   flex-wrap: wrap;
@@ -849,7 +848,7 @@ tbody tr:hover {
   margin-top: 8px;
   font-size: 12px;
 }
-.guide .tabs:not(.clientMode),
+.guide .tabs,
 .secret {
   margin: 16px 0 12px;
 }
@@ -894,12 +893,14 @@ tbody tr:hover {
 .gatewayFields dd {
   font-weight: 650;
 }
-.guide summary {
+.guide summary,
+.dialog summary {
   font-size: 14px;
   font-weight: 650;
   cursor: pointer;
 }
-.guide details[open] summary {
+.guide details[open] summary,
+.dialog details[open] summary {
   margin-bottom: 12px;
 }
 .guide .tag {
@@ -1180,17 +1181,8 @@ tbody tr:hover {
   }
 }
 @media (max-width: 570px) {
-  .clientAddress .clientMode {
-    width: 100%;
-  }
-  .clientMode button {
-    padding: 7px 5px;
-    gap: 5px;
-  }
-  .clientMode svg {
-    display: none;
-  }
-  .endpoint {
+  .endpoint,
+  .content > .endpoint {
     padding: 10px 12px;
     grid-template-columns: minmax(0, 1fr) auto;
     gap: 3px 6px;
@@ -1198,6 +1190,13 @@ tbody tr:hover {
   .endpoint .copy {
     grid-area: 1 / 2 / 3;
     padding: 5px 0;
+    justify-self: end;
+  }
+  .content > .endpoint .copy {
+    grid-row: 2;
+  }
+  .endpoint .hint {
+    grid-area: 1 / 2;
   }
 }
 @media (max-height: 785px) {

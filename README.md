@@ -11,7 +11,7 @@
 
 ## Claude Code 设置
 
-在「接入指南」点「Claude Code」，复制配置，填入自己的密钥。将以下内容合并到用户目录下的 `.claude/settings.json`，保留原有设置。地址末尾不要加 `/v1`。
+在「接入指南」的「配置 Claude Code」部分复制配置，填入自己的密钥。将以下内容合并到用户目录下的 `.claude/settings.json`，保留原有设置。地址末尾不要加 `/v1`。
 
 ```json
 {

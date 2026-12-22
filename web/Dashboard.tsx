@@ -221,8 +221,6 @@ function Overview({
 }
 const empty: Data = {};
 export default function Dashboard({ me }: { me: Data }) {
-  const [showDesktop, switchMode] = useState(Boolean(me.desktop));
-  const connection = { desktop: me.desktop, url: me.baseUrl, showDesktop, switchMode };
   const [page, select] = useState(me.needsSetup ? 'settings' : 'overview'),
     [modelList, setModelList] = useState(me.models),
     [open, toggle] = useState(false),
@@ -419,17 +417,15 @@ export default function Dashboard({ me }: { me: Data }) {
             </div>
           </header>
           {page === 'keys' && (
-            <div className="panel">
-              <ClientAddress connection={connection}>
-                <button className="hint" onClick={() => go('guide')}>
-                  接入指南 <ArrowRight size={14} />
-                </button>
-              </ClientAddress>
-            </div>
+            <ClientAddress url={me.baseUrl}>
+              <button className="hint" onClick={() => go('guide')}>
+                接入指南 <ArrowRight size={14} />
+              </button>
+            </ClientAddress>
           )}
           {page === 'guide' ? (
             <section className="panel guidePanel">
-              <Guide models={modelList} connection={connection} />
+              <Guide models={modelList} desktop={me.desktop} url={me.baseUrl} />
             </section>
           ) : error ? (
             <div className="error">{error}</div>
@@ -634,12 +630,14 @@ export default function Dashboard({ me }: { me: Data }) {
                 <code>{dialog.secret}</code>
                 <CopyButton value={dialog.secret} name="复制个人密钥" />
               </div>
-              <ClientAddress connection={connection} />
-              {me.desktop && showDesktop ? (
-                <p className="note">认证方式选 bearer。首次使用请按「接入指南」安装根证书。</p>
-              ) : (
-                <Snippets base={connection.url} secret={dialog.secret} />
+              <ClientAddress url={me.baseUrl} />
+              {me.desktop && (
+                <p className="note">Claude Desktop 认证方式选 Bearer。首次使用请按「接入指南」安装根证书。</p>
               )}
+              <details open={!me.desktop}>
+                <summary>Claude Code 配置</summary>
+                <Snippets base={me.baseUrl} secret={dialog.secret} />
+              </details>
               <div className="actions">
                 <button className="btn primary" onClick={close}>
                   已保存
