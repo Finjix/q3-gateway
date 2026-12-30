@@ -152,8 +152,9 @@ function Overview({
         <div className="tabs small period">
           {[
             ['today', '今日'],
-            ['period', '近 ' + days + ' 天'],
+            ['week', '本周'],
             ['month', '本月'],
+            ['period', '近 ' + days + ' 天'],
             ['all', '累计'],
           ].map(([k, t]) => (
             <button onClick={() => onPeriod(k)} key={k} className={period === k ? 'selected' : ''}>
@@ -684,9 +685,13 @@ export default function Dashboard({ me }: { me: Data }) {
 }
 function Report({ data, grouped, global, filters: f, update, set, me }: Data) {
   const [detail, inspect] = useState<Data>();
-  const { rows, summary: s, total } = data.main,
+  const { rows, summary: s, total, periods } = data.main,
     page = Number(f.page || 1),
     pages = Math.max(1, Math.ceil(total / 25));
+  const from = f.period ? periods.starts[f.period] : f.from || '';
+  const to = f.period ? periods.starts.today : f.to || '';
+  const changeDate = (key: string, value: string) =>
+    set({ ...f, page: 1, period: '', from, to, [key]: value });
   const cols = grouped
     ? [
         'title',
@@ -718,6 +723,37 @@ function Report({ data, grouped, global, filters: f, update, set, me }: Data) {
   );
   return (
     <>
+      {grouped && periods && (
+        <div className="costPeriods" role="group" aria-label="按北京时间筛选费用">
+          {[
+            ['today', '今日'],
+            ['week', '本周'],
+            ['month', '本月'],
+          ].map(([key, label]) => {
+            const selected = f.period === key;
+            const start = periods.starts[key];
+            return (
+              <button
+                className="panel"
+                key={key}
+                aria-pressed={selected}
+                title={selected ? '清除日期筛选' : '查看' + label + '明细'}
+                onClick={() => set({ ...f, page: 1, from: '', to: '', period: selected ? '' : key })}
+              >
+                <span className="between">
+                  {label}费用
+                  <ArrowRight size={16} />
+                </span>
+                <strong>{money(periods.costs[key])}</strong>
+                <small>
+                  {start}
+                  {key !== 'today' && ' 至 ' + periods.starts.today}
+                </small>
+              </button>
+            );
+          })}
+        </div>
+      )}
       <div className="panel filters">
         {grouped &&
           sel(
@@ -733,15 +769,15 @@ function Report({ data, grouped, global, filters: f, update, set, me }: Data) {
         <input
           aria-label="开始日期"
           type="date"
-          value={f.from || ''}
-          onChange={(e) => update('from', e.target.value)}
+          value={from}
+          onChange={(e) => changeDate('from', e.target.value)}
         />
         至
         <input
           type="date"
           aria-label="结束日期"
-          value={f.to || ''}
-          onChange={(e) => update('to', e.target.value)}
+          value={to}
+          onChange={(e) => changeDate('to', e.target.value)}
         />
         {global &&
           sel('user', [['', '全部用户'], ...data.users.map((u: Data) => [u.id, u.name + ' #' + u.id])])}

@@ -40,7 +40,14 @@ export class Feishu {
   clean() {
     for (const [id, p] of this.pending) if (p.expires < Date.now()) this.pending.delete(id);
   }
-  async sendSpendReminder(chatId: string, oid: string, date: string, uuid: string, sequence: number) {
+  async sendSpendReminder(
+    chatId: string,
+    oid: string,
+    date: string,
+    uuid: string,
+    sequence: number,
+    canSend: () => boolean,
+  ) {
     if (!/^ou_[\w-]+$/.test(oid)) throw Error('无效的飞书用户 ID');
     const auth = await this.call(
       accounts + '/oauth/v3/token',
@@ -54,6 +61,7 @@ export class Feishu {
     );
     if (!auth.access_token || auth.code) throw Error('无法获取飞书机器人凭证');
     if (date !== day()) throw Error('提醒已跨日');
+    if (!canSend()) return false;
     const reminder = spendReminders[(sequence - 1) % spendReminders.length];
     const text = `<at user_id="${oid}"></at> ${reminder}`;
     const res = await this.http('https://open.feishu.cn/open-apis/im/v1/messages?receive_id_type=chat_id', {
@@ -65,6 +73,7 @@ export class Feishu {
     });
     const result = (await res.json()) as Row;
     if (!res.ok || result.code !== 0) throw Object.assign(Error('飞书发送失败'), { code: result.code });
+    return true;
   }
   async start(old: string) {
     this.clean();

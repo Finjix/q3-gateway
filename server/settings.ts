@@ -1,6 +1,7 @@
 import { createHmac, randomBytes, scryptSync, timingSafeEqual } from 'node:crypto';
 import { readFileSync, writeFileSync, existsSync } from 'node:fs';
 import { dpapi } from './protection.js';
+import { SCALE } from './billing.js';
 
 import nacl from 'tweetnacl';
 import { fail, type Row, type Store } from './store.js';
@@ -8,6 +9,8 @@ import type { Config } from './config.js';
 
 const encode = (bytes: Uint8Array) => Buffer.from(bytes).toString('base64');
 const decode = (s: string) => Buffer.from(s, 'base64');
+const defaultThresholdCents = 30_000;
+const cent = SCALE / 100;
 
 function storageKey(db: string) {
   if (db === ':memory:') return randomBytes(32);
@@ -32,6 +35,7 @@ function inviteDigest(code: string) {
 export class Settings {
   #key: Buffer;
   #upstream = '';
+  #thresholdCents = defaultThresholdCents;
   #sessionSeed = randomBytes(32);
   constructor(
     private db: Store,
@@ -41,9 +45,14 @@ export class Settings {
     db.db.exec(
       'CREATE TABLE IF NOT EXISTS settings (id INTEGER PRIMARY KEY CHECK(id=1),upstream TEXT,invite TEXT,invite_box TEXT,version INTEGER NOT NULL DEFAULT 0)',
     );
-    if (!db.all('PRAGMA table_info(settings)').some((col) => col.name === 'invite_box'))
-      db.db.exec('ALTER TABLE settings ADD COLUMN invite_box TEXT');
-    const saved = db.one('SELECT upstream FROM settings WHERE id=1');
+    const columns = db.all('PRAGMA table_info(settings)').map((col) => col.name);
+    if (!columns.includes('invite_box')) db.db.exec('ALTER TABLE settings ADD COLUMN invite_box TEXT');
+    if (!columns.includes('spend_threshold_cents'))
+      db.db.exec(
+        `ALTER TABLE settings ADD COLUMN spend_threshold_cents INTEGER NOT NULL DEFAULT ${defaultThresholdCents}`,
+      );
+    const saved = db.one('SELECT upstream,spend_threshold_cents FROM settings WHERE id=1');
+    if (saved) this.#thresholdCents = saved.spend_threshold_cents;
     // Import only once. Existing settings always take precedence over legacy env values.
     if (!saved) {
       const key = c.upstream?.trim() || '';
@@ -81,6 +90,9 @@ export class Settings {
   get upstream() {
     return this.#upstream;
   }
+  get spendThresholdAmount() {
+    return this.#thresholdCents * cent;
+  }
   private sessionKey(sid: string) {
     return createHmac('sha256', this.#sessionSeed).update(sid).digest();
   }
@@ -91,6 +103,7 @@ export class Settings {
     const r = this.db.one('SELECT version,invite,invite_box FROM settings WHERE id=1')!;
     return {
       version: r.version,
+      spendThreshold: this.#thresholdCents / 100,
       upstreamConfigured: !!this.#upstream,
       inviteConfigured: !!r.invite,
       inviteReadable: !!this.inviteValue(r),
@@ -154,9 +167,21 @@ export class Settings {
       );
   }
   prepare(data: Row) {
-    const { version, upstreamKey, inviteCode } = data;
+    const { version, upstreamKey, inviteCode, spendThreshold } = data;
     if (version !== this.status().version) fail(409, '设置已更新，请刷新后重试');
-    if (upstreamKey === undefined && inviteCode === undefined) fail(400, '请输入要更新的内容');
+    if (upstreamKey === undefined && inviteCode === undefined && spendThreshold === undefined)
+      fail(400, '请输入要更新的内容');
+    let thresholdCents: number | undefined;
+    if (spendThreshold !== undefined) {
+      if (typeof spendThreshold !== 'number') fail(400, '请输入有效的每日提醒金额');
+      thresholdCents = Math.round(spendThreshold * 100);
+      if (
+        thresholdCents <= 0 ||
+        !Number.isSafeInteger(thresholdCents * cent) ||
+        thresholdCents / 100 !== spendThreshold
+      )
+        fail(400, '请输入 0.01 至 900719.92 美元之间的金额，最多保留两位小数');
+    }
     if (
       upstreamKey !== undefined &&
       (typeof upstreamKey !== 'string' ||
@@ -174,30 +199,36 @@ export class Settings {
       fail(400, '请输入有效的邀请码');
     return {
       version,
+      thresholdCents,
       upstreamKey: upstreamKey?.trim() as string | undefined,
       inviteCode: inviteCode?.trim() as string | undefined,
     };
   }
   save(actor: number, change: ReturnType<Settings['prepare']>, setup = false) {
-    const { version, upstreamKey, inviteCode } = change;
+    const { version, upstreamKey, inviteCode, thresholdCents } = change;
     const sealed = upstreamKey ? this.seal(upstreamKey) : null;
     const digest = inviteCode ? inviteDigest(inviteCode) : null;
     this.db.transaction(() => {
-      if (setup && (!this.canSetup(actor) || !digest || sealed)) fail(403, '不允许初始化邀请码');
+      if (setup && (!this.canSetup(actor) || !digest || sealed || thresholdCents !== undefined))
+        fail(403, '不允许初始化邀请码');
       const result = this.db.run(
         `UPDATE settings SET upstream=coalesce(?,upstream), invite=coalesce(?,invite),
-         invite_box=coalesce(?,invite_box), version=version+1 WHERE id=1 AND version=?`,
+         invite_box=coalesce(?,invite_box), spend_threshold_cents=coalesce(?,spend_threshold_cents),
+         version=version+1 WHERE id=1 AND version=?`,
         sealed,
         digest,
         inviteCode ? this.seal(digest + ':' + inviteCode) : null,
+        thresholdCents ?? null,
         version,
       );
       if (!result.changes) fail(409, '设置已更新，请刷新后重试');
       if (sealed) this.db.audit(actor, 'settings:upstream', 1);
       if (digest) this.db.audit(actor, 'settings:invite', 1);
+      if (thresholdCents !== undefined) this.db.audit(actor, 'settings:spendThreshold', 1);
       if (setup)
         this.db.run('INSERT OR IGNORE INTO activations(user_id,verified_at) VALUES(?,?)', actor, Date.now());
     });
     if (upstreamKey) this.#upstream = upstreamKey;
+    if (thresholdCents !== undefined) this.#thresholdCents = thresholdCents;
   }
 }

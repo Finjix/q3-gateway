@@ -1,11 +1,12 @@
 import { useEffect, useState, type ReactNode } from 'react';
-import { Check, Eye, EyeOff, KeyRound, LoaderCircle, Ticket } from 'lucide-react';
+import { Bell, Check, Eye, EyeOff, KeyRound, LoaderCircle, Ticket } from 'lucide-react';
 import { api, type Data } from './api';
 import { encrypt, revealRequest } from './secure';
 
-type Field = 'upstreamKey' | 'inviteCode';
+type Secret = 'upstreamKey' | 'inviteCode';
+type Field = Secret | 'spendThreshold';
 
-function CurrentValue({ field, label, settings }: { field: Field; label: string; settings: Data }) {
+function CurrentValue({ field, label, settings }: { field: Secret; label: string; settings: Data }) {
   const [visible, setVisible] = useState(false);
   const [current, setCurrent] = useState('');
   const [error, setError] = useState('');
@@ -80,15 +81,14 @@ export default function Settings({ value, saved }: { value: Data; saved: (v: Dat
   const [busy, setBusy] = useState<Field>();
   const [message, setMessage] = useState<{ field: Field; error?: string }>();
   function field(key: Field, label: string, configured: boolean, Icon: typeof KeyRound) {
-    const upstream = key === 'upstreamKey';
     return (
       <Setting
         key={key}
         label={label}
-        upstream={upstream}
+        field={key}
         Icon={Icon}
         configured={configured}
-        online={upstream && value.online}
+        online={key === 'upstreamKey' && value.online}
         disabled={!!busy}
         pending={busy === key}
         result={message?.field === key ? message : undefined}
@@ -99,7 +99,10 @@ export default function Settings({ value, saved }: { value: Data; saved: (v: Dat
           setBusy(key);
           setMessage(undefined);
           try {
-            const input = encrypt(value.publicKey, 'settings', { version: value.version, [key]: text });
+            const input = encrypt(value.publicKey, 'settings', {
+              version: value.version,
+              [key]: key === 'spendThreshold' ? Number(text) : text,
+            });
             const updated = await api('settings', input, 'PATCH');
             saved(updated);
             setMessage({ field: key });
@@ -112,7 +115,19 @@ export default function Settings({ value, saved }: { value: Data; saved: (v: Dat
           }
         }}
       >
-        {configured && <CurrentValue key={value.version} field={key} label={label} settings={value} />}
+        {key === 'spendThreshold' ? (
+          <>
+            <p className="note">
+              按北京时间合计每位成员所有密钥的费用。超过阈值后，飞书群内每天提醒一次。管理员免提醒。
+            </p>
+            <div className="currentValue">
+              <span>当前阈值</span>
+              <b>${value.spendThreshold.toFixed(2)}</b>
+            </div>
+          </>
+        ) : (
+          configured && <CurrentValue key={value.version} field={key} label={label} settings={value} />
+        )}
       </Setting>
     );
   }
@@ -120,13 +135,14 @@ export default function Settings({ value, saved }: { value: Data; saved: (v: Dat
     <section className="panel settingsPanel">
       {field('upstreamKey', '上游网关 Key', value.upstreamConfigured, KeyRound)}
       {field('inviteCode', '邀请码', value.inviteConfigured, Ticket)}
+      {field('spendThreshold', '每日用量提醒（USD）', value.spendAlertsEnabled, Bell)}
     </section>
   );
 }
 
 function Setting({
   label,
-  upstream,
+  field,
   configured,
   online,
   disabled,
@@ -138,7 +154,7 @@ function Setting({
   children,
 }: {
   label: string;
-  upstream: boolean;
+  field: Field;
   configured: boolean;
   online: boolean;
   disabled: boolean;
@@ -151,6 +167,22 @@ function Setting({
 }) {
   const [text, set] = useState('');
   const [show, reveal] = useState(false);
+  const upstream = field === 'upstreamKey';
+  const threshold = field === 'spendThreshold';
+  const labels = {
+    upstreamKey: { placeholder: '输入新的上游 Key', action: '验证并保存', saved: '已验证并生效' },
+    inviteCode: { placeholder: '输入新邀请码', action: '保存邀请码', saved: '邀请码已更新' },
+    spendThreshold: { placeholder: '输入新的提醒阈值（美元）', action: '保存阈值', saved: '提醒阈值已更新' },
+  }[field];
+  const status = threshold
+    ? configured
+      ? '已启用'
+      : '未配置提醒群'
+    : configured
+      ? online
+        ? '已连接'
+        : '已配置'
+      : '未配置';
   return (
     <form
       autoComplete="off"
@@ -166,30 +198,29 @@ function Setting({
           <Icon size={18} />
           {label}
         </h2>
-        <span className={'tag' + (configured ? ' active' : '')}>
-          {configured ? (online ? '已连接' : '已配置') : '未配置'}
-        </span>
+        <span className={'tag' + (configured ? ' active' : '')}>{status}</span>
       </div>
       {children}
       <div className="settingForm">
         <div className="settingInput">
           <input
             aria-label={label}
-            autoComplete="new-password"
+            autoComplete={threshold ? 'off' : 'new-password'}
             autoCapitalize="none"
             spellCheck={false}
-            type={show ? 'text' : 'password'}
+            type={threshold ? 'number' : show ? 'text' : 'password'}
+            {...(threshold && { min: 0.01, max: 900719.92, step: 0.01, inputMode: 'decimal' })}
             value={text}
             disabled={disabled}
             required
             maxLength={upstream ? 4096 : 128}
-            placeholder={configured ? (upstream ? '输入新的上游 Key' : '输入新邀请码') : '输入' + label}
+            placeholder={threshold || configured ? labels.placeholder : '输入' + label}
             onChange={(e) => {
               set(e.target.value);
               reset();
             }}
           />
-          {text && (
+          {!threshold && text && (
             <button
               className="icon"
               type="button"
@@ -203,7 +234,7 @@ function Setting({
         </div>
         <button className="btn primary" disabled={!text.trim() || disabled} type="submit">
           {pending ? <LoaderCircle size={16} className="animate-spin" /> : null}
-          {pending ? (upstream ? '验证中' : '保存中') : upstream ? '验证并保存' : '保存邀请码'}
+          {pending ? (upstream ? '验证中' : '保存中') : labels.action}
         </button>
       </div>
       {result?.error ? (
@@ -213,9 +244,9 @@ function Setting({
       ) : result ? (
         <p role="status" className="saved">
           <Check size={15} />
-          {upstream ? '已验证并生效' : '邀请码已更新'}
+          {labels.saved}
         </p>
-      ) : !upstream ? (
+      ) : field === 'inviteCode' ? (
         <p className="note">已验证的账号无需重新填写。</p>
       ) : null}
     </form>

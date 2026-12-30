@@ -5,6 +5,7 @@ import { tmpdir } from 'node:os';
 import { join } from 'node:path';
 import { buildApp } from '../dist/server/app.js';
 import { Store, day } from '../dist/server/store.js';
+import { SCALE } from '../dist/server/billing.js';
 import { encrypt, revealRequest } from '../web/secure.ts';
 const c = {
   host: '10.9.168.64',
@@ -98,6 +99,78 @@ test('settings status and updates are admin-only, omit credentials and reject em
     db.all('SELECT * FROM settings'),
   ]);
   for (const secret of [c.upstream, c.inviteCode, inviteCode]) assert.ok(!stored.includes(secret));
+});
+
+test('spend threshold migrates, validates cents, and persists across settings changes and restarts', async (t) => {
+  const folder = mkdtempSync(join(tmpdir(), 'q3-threshold-'));
+  t.after(() => rmSync(folder, { recursive: true, force: true }));
+  const conf = { ...c, db: join(folder, 'gateway.sqlite') };
+  const legacy = new Store(conf);
+  legacy.db.exec('ALTER TABLE settings DROP COLUMN spend_threshold_cents');
+  legacy.db.close();
+  const { app, db, req, patch, admin, user } = setup(t, undefined, conf);
+  const state = (await req('/api/settings', admin)).json();
+  assert.equal(state.spendThreshold, 300);
+  assert.equal(state.spendAlertsEnabled, false);
+  const update = (spendThreshold, cookie = admin) =>
+    patch(
+      'settings',
+      cookie,
+      encrypt(state.publicKey, 'settings', { version: state.version, spendThreshold }),
+    );
+  assert.equal((await update(100, user)).statusCode, 403);
+  for (const invalid of [0, -1, 1.001, '300', null, 900719.93])
+    assert.equal((await update(invalid)).statusCode, 400);
+  const changed = (await update(125.29)).json();
+  assert.equal(changed.spendThreshold, 125.29);
+  assert.equal(db.settings.spendThresholdAmount, 1252900000000);
+  assert.equal((await update(100)).statusCode, 409);
+  assert.equal(db.one("SELECT actor FROM audit WHERE action='settings:spendThreshold'").actor, 1);
+  db.settings.save(1, db.settings.prepare({ version: changed.version, inviteCode: 'updated' }));
+  await app.close();
+  const reopened = new Store(conf);
+  assert.equal(reopened.settings.status().spendThreshold, 125.29);
+  reopened.db.close();
+});
+
+test('Beijing calendar costs cross year boundaries and match filtered reports and CSV', async (t) => {
+  t.mock.timers.enable({ apis: ['Date'], now: Date.parse('2026-01-01T16:01:00Z') });
+  const { db, req, admin, user, key } = setup(t);
+  const memberKey = await key();
+  const adminKey = await key(admin);
+  const charge = (at, dollars, id = memberKey.id) =>
+    db.run(
+      "INSERT INTO requests(user_id,key_id,at,amount,status,model) SELECT user_id,id,?,?,'完成','m' FROM keys WHERE id=?",
+      Date.parse(at),
+      dollars * SCALE,
+      id,
+    );
+  charge('2025-12-28T15:59:59Z', 1);
+  charge('2025-12-28T16:00:00Z', 2);
+  charge('2025-12-31T16:00:00Z', 4);
+  charge('2026-01-01T16:00:00Z', 8);
+  charge('2026-01-01T16:00:00Z', 16, adminKey.id);
+  const path = '/api/report?scope=all&group=day';
+  const report = async (q) => (await req(path + q, admin)).json();
+  const all = await report('');
+  assert.deepEqual(all.periods.starts, { today: '2026-01-02', week: '2025-12-29', month: '2026-01-01' });
+  assert.deepEqual(all.periods.costs, { today: 24, week: 30, month: 28 });
+  assert.equal(all.summary.cost, 31);
+  for (const [period, amount] of Object.entries(all.periods.costs)) {
+    const result = await report('&period=' + period);
+    assert.equal(result.summary.cost, amount);
+    assert.deepEqual(result.periods, all.periods);
+  }
+  const custom = await report('&user=2&key=' + memberKey.id + '&model=m&to=2025-12-28');
+  assert.deepEqual(custom.periods.costs, { today: 8, week: 14, month: 12 });
+  assert.equal(custom.summary.cost, 1);
+  const csv = await req(path + '&csv=1&period=week', admin);
+  assert.match(csv.body, /2025-12-29/);
+  assert.doesNotMatch(csv.body, /2025-12-28/);
+  assert.equal((await req('/api/overview', user)).json().week.cost, 14);
+  assert.equal((await req('/api/overview?scope=all', admin)).json().week.cost, 30);
+  assert.equal((await req(path, user)).statusCode, 403);
+  assert.equal((await req('/api/report?group=user', user)).json().periods, undefined);
 });
 
 test('explicit reveal is encrypted for one admin session, field and settings version', async (t) => {

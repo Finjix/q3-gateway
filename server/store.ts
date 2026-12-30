@@ -9,6 +9,15 @@ export function fail(statusCode: number, message: string): never {
   throw Object.assign(Error(message), { statusCode, public: true });
 }
 export const day = (ms = Date.now()) => new Date(ms + 28800000).toISOString().slice(0, 10);
+function calendar(now = Date.now()) {
+  const today = day(now);
+  const daysSinceMonday = (new Date(today).getUTCDay() + 6) % 7;
+  return {
+    today,
+    week: day(now - daysSinceMonday * 86400000),
+    month: today.slice(0, 7) + '-01',
+  };
+}
 export type Row = Record<string, any>;
 export type Viewer = { id: number; name: string; avatar: string; admin: number; verified: number };
 const stats = `count(*) requests,coalesce(sum(input),0) input,coalesce(sum(output),0) output,coalesce(sum(read),0) read,
@@ -231,9 +240,9 @@ export class Store {
     LEFT JOIN (SELECT user_id,max(at) last,${stats} FROM requests GROUP BY user_id) r ON r.user_id=u.id ORDER BY coalesce(r.last,u.login) DESC`);
   }
   overview(uid: number | undefined, period: number) {
-    const today = day(),
-      month = today.slice(0, 7) + '-01',
-      from = day(Date.now() - (period - 1) * 86400000);
+    const now = Date.now(),
+      { today, week, month } = calendar(now),
+      from = day(now - (period - 1) * 86400000);
     const owner = uid ? ' AND user_id=' + uid : '';
     const totals = (start: string) =>
       this.one('SELECT ' + stats + ' FROM requests WHERE at>=?' + owner, midnight(start));
@@ -247,6 +256,7 @@ export class Store {
     );
     return {
       today: totals(today),
+      week: totals(week),
       month: totals(month),
       all: totals('1970-01-02'),
       period: totals(from),
@@ -266,8 +276,6 @@ export class Store {
     if (uid) where('r.user_id=?', uid);
     else if (q.user) where('r.user_id=?', identifier(q.user));
     if (q.key) where('r.key_id=?', identifier(q.key));
-    if (q.from) where('r.at>=?', midnight(q.from));
-    if (q.to) where('r.at<?', midnight(q.to) + 86400000);
     if (q.status) where('r.status=?', q.status);
     if (q.model) {
       where('(r.requested=? OR r.model=?)', q.model);
@@ -286,7 +294,40 @@ export class Store {
         : q.group === 'key'
           ? "k.name || ' · ' || k.hint"
           : groupBy;
-    const sql = ` FROM requests r JOIN users u ON r.user_id=u.id JOIN keys k ON r.key_id=k.id WHERE ${filter.join(' AND ')}`;
+    const source = () =>
+      ` FROM requests r JOIN users u ON r.user_id=u.id JOIN keys k ON r.key_id=k.id WHERE ${filter.join(' AND ')}`;
+    // Calendar totals share the report's non-date filters, independent of the selected date range.
+    let periods;
+    if (groupBy && !uid) {
+      const starts = calendar();
+      const today = midnight(starts.today),
+        week = midnight(starts.week),
+        month = midnight(starts.month);
+      const tomorrow = today + 86400000;
+      if (!csv) {
+        const costs = this.one(
+          `SELECT coalesce(sum(amount) FILTER (WHERE at>=?),0)*1.0/${SCALE} today,
+                  coalesce(sum(amount) FILTER (WHERE at>=?),0)*1.0/${SCALE} week,
+                  coalesce(sum(amount) FILTER (WHERE at>=?),0)*1.0/${SCALE} month
+           ${source()} AND r.at>=? AND r.at<?`,
+          today,
+          week,
+          month,
+          ...args,
+          Math.min(week, month),
+          tomorrow,
+        );
+        periods = { starts, costs };
+      }
+      const period: unknown = q.period;
+      if (period === 'today' || period === 'week' || period === 'month') {
+        where('r.at>=?', midnight(starts[period]));
+        where('r.at<?', tomorrow);
+      }
+    }
+    if (q.from) where('r.at>=?', midnight(q.from));
+    if (q.to) where('r.at<?', midnight(q.to) + 86400000);
+    const sql = source();
     const joinedStats = stats.replace('distinct user_id', 'distinct r.user_id');
     const select = groupBy
       ? `SELECT ${title} title,${joinedStats}${sql} GROUP BY ${groupBy}`
@@ -308,6 +349,7 @@ export class Store {
     return {
       total,
       summary,
+      periods,
       rows: this.all(select + order + ' LIMIT 25 OFFSET ?', ...args, (page - 1) * 25),
     };
   }

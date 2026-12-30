@@ -286,6 +286,7 @@ export function buildApp(c: Config, http: typeof fetch = fetch) {
   });
   const settings = (r: FastifyRequest) => ({
     ...db.settings.status(),
+    spendAlertsEnabled: !!alerts,
     ...upstream.info(),
     publicKey: db.settings.publicKey(session(r)),
   });
