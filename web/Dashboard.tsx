@@ -154,7 +154,6 @@ function Overview({
             ['today', '今日'],
             ['week', '本周'],
             ['month', '本月'],
-            ['period', '近 ' + days + ' 天'],
             ['all', '累计'],
           ].map(([k, t]) => (
             <button onClick={() => onPeriod(k)} key={k} className={period === k ? 'selected' : ''}>
