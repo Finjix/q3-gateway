@@ -4,7 +4,7 @@ import { dpapi } from './protection.js';
 import { SCALE } from './billing.js';
 
 import nacl from 'tweetnacl';
-import { fail, type Row, type Store } from './store.js';
+import { fail, hash, type Row, type Store } from './store.js';
 import type { Config } from './config.js';
 
 const encode = (bytes: Uint8Array) => Buffer.from(bytes).toString('base64');
@@ -110,7 +110,7 @@ export class Settings {
     };
   }
   // Encrypted form submissions. Bind a packet to its purpose and reject stale settings.
-  open(packet: Row, purpose: 'invite' | 'setup' | 'settings' | 'reveal', sid: string): Row {
+  open(packet: Row, purpose: 'invite' | 'setup' | 'settings' | 'reveal' | 'revealKey', sid: string): Row {
     let payload;
     try {
       const bytes = nacl.box.open(
@@ -124,6 +124,33 @@ export class Settings {
     if (!payload || payload.purpose !== purpose) fail(400, '提交无效，请刷新后重试');
     return payload;
   }
+  private encryptedValue(value: string, packet: Row, sid: string) {
+    const nonce = randomBytes(nacl.box.nonceLength);
+    const message = Buffer.from(JSON.stringify({ value }));
+    const box = nacl.box(message, nonce, decode(packet.sender), this.sessionKey(sid));
+    return { nonce: encode(nonce), box: encode(box) };
+  }
+  sealPersonalKey(owner: number, secret: string) {
+    return this.seal(`personal:${owner}:${secret}`);
+  }
+  revealPersonalKey(actor: number, id: number, packet: Row, sid: string) {
+    if (this.open(packet, 'revealKey', sid).id !== id) fail(400, '密钥编号不匹配');
+    const row = this.db.one(
+      "SELECT digest,secret_box FROM keys WHERE id=? AND user_id=? AND state IN ('active','paused')",
+      id,
+      actor,
+    );
+    if (!row) fail(404, '密钥不存在或不可查看');
+    if (!row.secret_box) fail(409, '旧版密钥尚未保存加密副本。请用原密钥成功连接一次，再重新查看。');
+    const value = this.unseal(row.secret_box);
+    const prefix = `personal:${actor}:`;
+    const secret = value.slice(prefix.length);
+    if (!value.startsWith(prefix) || hash(secret) !== row.digest)
+      fail(409, '无法读取密钥，请联系管理员检查网关加密文件。');
+    const response = this.encryptedValue(secret, packet, sid);
+    this.db.audit(actor, 'key:reveal', id);
+    return response;
+  }
   reveal(actor: number, packet: Row, sid: string) {
     const { field, version } = this.open(packet, 'reveal', sid);
     if (field !== 'upstreamKey' && field !== 'inviteCode') fail(400, '请选择有效的设置项');
@@ -131,11 +158,9 @@ export class Settings {
     if (version !== row.version) fail(409, '设置已更新，请刷新后重试');
     const value = field === 'upstreamKey' ? this.#upstream : this.inviteValue(row);
     if (!value) fail(409, '当前值无法显示，请重新保存');
-    const nonce = randomBytes(nacl.box.nonceLength);
-    const message = Buffer.from(JSON.stringify({ value }));
-    const box = nacl.box(message, nonce, decode(packet.sender), this.sessionKey(sid));
+    const response = this.encryptedValue(value, packet, sid);
     this.db.audit(actor, 'settings:reveal:' + field, 1);
-    return { nonce: encode(nonce), box: encode(box) };
+    return response;
   }
   canSetup(id: number) {
     return (

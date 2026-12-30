@@ -47,6 +47,8 @@ export class Store {
    CREATE INDEX IF NOT EXISTS processing ON requests(status) WHERE status='处理中';
    CREATE TABLE IF NOT EXISTS audit(id INTEGER PRIMARY KEY,at INTEGER,actor INTEGER,action TEXT,target INTEGER);
   `);
+    if (!this.all('PRAGMA table_info(keys)').some((col) => col.name === 'secret_box'))
+      this.db.exec('ALTER TABLE keys ADD COLUMN secret_box TEXT');
     const prev = this.one('SELECT * FROM binding');
     if (!prev) this.run('INSERT INTO binding VALUES(?,?)', c.appId, c.tenant);
     else if (prev.app !== c.appId || prev.tenant !== c.tenant)
@@ -153,11 +155,12 @@ export class Store {
     const hint = secret.slice(0, 8) + '…' + secret.slice(-4);
     const id = Number(
       this.run(
-        "INSERT INTO keys(user_id,name,hint,digest,state,created) VALUES(?,?,?,?,'active',?)",
+        "INSERT INTO keys(user_id,name,hint,digest,secret_box,state,created) VALUES(?,?,?,?,?,'active',?)",
         actor,
         name,
         hint,
         hash(secret),
+        this.settings.sealPersonalKey(actor, secret),
         Date.now(),
       ).lastInsertRowid,
     );
@@ -176,20 +179,28 @@ export class Store {
     if (!['active', 'paused', 'revoked'].includes(body.state)) fail(400, '无效状态');
     if (key.state === 'blocked' && !actor.admin && body.state !== 'revoked') fail(403, '管理员已停用此密钥');
     const state = body.state === 'paused' && actor.admin && actor.id !== key.user_id ? 'blocked' : body.state;
-    this.run(
-      "UPDATE keys SET state=?,digest=CASE WHEN ?='revoked' THEN NULL ELSE digest END WHERE id=?",
-      state,
-      state,
-      id,
-    );
+    if (state === 'revoked')
+      this.run("UPDATE keys SET state='revoked',digest=NULL,secret_box=NULL WHERE id=?", id);
+    else this.run('UPDATE keys SET state=? WHERE id=?', state, id);
     this.audit(actor.id, 'key:' + state, id);
   }
   authorize(secret: string) {
     if (!/^q3-[\w-]{43}$/.test(secret)) return;
-    return this.one(
-      "SELECT k.id,k.user_id FROM keys k JOIN users u ON k.user_id=u.id JOIN activations a ON a.user_id=u.id WHERE k.digest=? AND k.state='active' AND u.enabled=1",
-      hash(secret),
+    const digest = hash(secret);
+    const key = this.one(
+      "SELECT k.id,k.user_id,k.secret_box IS NULL AS legacy FROM keys k JOIN users u ON k.user_id=u.id JOIN activations a ON a.user_id=u.id WHERE k.digest=? AND k.state='active' AND u.enabled=1",
+      digest,
     );
+    if (!key) return;
+    // Older keys have only a digest. Backfill only after successful authentication.
+    if (key.legacy)
+      this.run(
+        'UPDATE keys SET secret_box=? WHERE id=? AND digest=? AND secret_box IS NULL',
+        this.settings.sealPersonalKey(key.user_id, secret),
+        key.id,
+        digest,
+      );
+    return { id: key.id, user_id: key.user_id };
   }
   begin(key: Row, model: string, now: number) {
     return this.transaction(() => {

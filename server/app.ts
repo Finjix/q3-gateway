@@ -202,6 +202,7 @@ export function buildApp(c: Config, http: typeof fetch = fetch) {
     void upstream.refresh();
     return {
       user: v,
+      publicKey: db.settings.publicKey(session(req)),
       baseUrl: apiUrl(),
       desktop: tls ? { url: tls.url, fingerprint: tls.ca.fingerprint256 } : undefined,
       ...upstream.info(),
@@ -272,6 +273,9 @@ export function buildApp(c: Config, http: typeof fetch = fetch) {
   app.get('/api/overview', async (r) => db.overview(uid(r), (r.query as Row).days === '30' ? 30 : 7));
   app.get('/api/keys', async (r) => db.keys(uid(r)));
   app.post('/api/keys', async (r) => db.createKey(user(r).id, keyName(body(r).name)));
+  app.post('/api/keys/:id/reveal', { bodyLimit: 4096 }, async (r) =>
+    db.settings.revealPersonalKey(user(r).id, identifier((r.params as Row).id), body(r), session(r)),
+  );
   app.patch('/api/keys/:id', async (r) => {
     db.changeKey(user(r), identifier((r.params as Row).id), body(r));
     return { ok: true };

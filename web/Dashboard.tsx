@@ -15,6 +15,7 @@ import {
   LoaderCircle,
   ArrowDownToLine,
   Pencil,
+  Eye,
   ChevronLeft,
   ChevronRight,
   ArrowUpDown,
@@ -26,6 +27,7 @@ import {
   Settings2,
 } from 'lucide-react';
 import Settings from './Settings';
+import { keyRevealRequest } from './secure';
 import { api, compact, hit, money, number, query, time, title, type Data } from './api';
 import { Brand, ClientAddress, CopyButton, Modal, Guide, Snippets } from './shared';
 const Charts = lazy(() => import('./Charts'));
@@ -220,6 +222,63 @@ function Overview({
   );
 }
 const empty: Data = {};
+function PersonalKey({ dialog, me, close }: { dialog: Data; me: Data; close: () => void }) {
+  const [secret, show] = useState<string>(dialog.secret || '');
+  const [error, fail] = useState('');
+  useEffect(() => {
+    let active = true;
+    async function load() {
+      try {
+        const request = keyRevealRequest(me.publicKey, dialog.key.id);
+        const response = await api('keys/' + dialog.key.id + '/reveal', request.packet);
+        if (active) show(request.read(response));
+      } catch (e: any) {
+        if (active) fail(e.message || '读取失败，请刷新后重试');
+      }
+    }
+    if (!dialog.secret) void load();
+    return () => {
+      active = false;
+    };
+  }, [dialog, me.publicKey]);
+  useEffect(() => {
+    const timer = window.setTimeout(close, 30000);
+    document.addEventListener('visibilitychange', close);
+    return () => {
+      clearTimeout(timer);
+      document.removeEventListener('visibilitychange', close);
+    };
+  }, [close, secret]);
+  if (error)
+    return (
+      <p className="error" role="alert">
+        {error}
+      </p>
+    );
+  if (!secret) return <Spinner />;
+  return (
+    <>
+      <p className="note">可在「我的密钥」再次查看。切换标签页或 30 秒后自动隐藏。</p>
+      <div className="secret">
+        <code>{secret}</code>
+        <CopyButton value={secret} name="复制个人密钥" />
+      </div>
+      <ClientAddress url={me.baseUrl} />
+      {me.desktop && (
+        <p className="note">Claude Desktop 认证方式选 Bearer。首次使用请按「接入指南」安装根证书。</p>
+      )}
+      <details open={!me.desktop}>
+        <summary>Claude Code 配置</summary>
+        <Snippets base={me.baseUrl} secret={secret} />
+      </details>
+      <div className="actions">
+        <button className="btn primary" onClick={close}>
+          完成
+        </button>
+      </div>
+    </>
+  );
+}
 export default function Dashboard({ me }: { me: Data }) {
   const [page, select] = useState(me.needsSetup ? 'settings' : 'overview'),
     [modelList, setModelList] = useState(me.models),
@@ -300,9 +359,9 @@ export default function Dashboard({ me }: { me: Data }) {
       clearInterval(id);
     };
   }, [page, qs, days, version]);
-  const close = () => {
+  const close = useCallback(() => {
     if (!saving) modal(undefined);
-  };
+  }, [saving]);
   const ask = (title: string, path: string, body: Data, desc: string) => {
     alert('');
     modal({ title, path, body, desc });
@@ -497,6 +556,15 @@ export default function Dashboard({ me }: { me: Data }) {
                       </td>
                       <td className="itemActions">
                         <div className="ops">
+                          {k.user_id === me.user.id && ['active', 'paused'].includes(k.state) && (
+                            <button
+                              title="查看密钥"
+                              onClick={() => modal({ title: '查看密钥', view: true, key: k })}
+                            >
+                              <Eye size={14} />
+                              查看
+                            </button>
+                          )}
                           <button onClick={() => go(global ? 'requests' : 'logs', { key: k.id })}>
                             明细
                           </button>
@@ -623,27 +691,8 @@ export default function Dashboard({ me }: { me: Data }) {
       </div>
       {dialog && (
         <Modal title={dialog.title} close={close}>
-          {dialog.secret ? (
-            <>
-              <p className="warn">密钥仅显示一次，请保存。</p>
-              <div className="secret">
-                <code>{dialog.secret}</code>
-                <CopyButton value={dialog.secret} name="复制个人密钥" />
-              </div>
-              <ClientAddress url={me.baseUrl} />
-              {me.desktop && (
-                <p className="note">Claude Desktop 认证方式选 Bearer。首次使用请按「接入指南」安装根证书。</p>
-              )}
-              <details open={!me.desktop}>
-                <summary>Claude Code 配置</summary>
-                <Snippets base={me.baseUrl} secret={dialog.secret} />
-              </details>
-              <div className="actions">
-                <button className="btn primary" onClick={close}>
-                  已保存
-                </button>
-              </div>
-            </>
+          {dialog.secret || dialog.view ? (
+            <PersonalKey dialog={dialog} me={me} close={close} />
           ) : (
             <form
               onSubmit={(e) => {

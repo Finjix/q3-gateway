@@ -23,7 +23,14 @@ function request(publicKey: string, purpose: string, data: Record<string, unknow
 }
 
 export function revealRequest(publicKey: string, version: number, field: 'upstreamKey' | 'inviteCode') {
-  const { packet, recipient, pair } = request(publicKey, 'reveal', { version, field });
+  return readable(request(publicKey, 'reveal', { version, field }));
+}
+
+export function keyRevealRequest(publicKey: string, id: number) {
+  return readable(request(publicKey, 'revealKey', { id }));
+}
+
+function readable({ packet, recipient, pair }: ReturnType<typeof request>) {
   return {
     packet,
     read(response: Record<string, string>): string {

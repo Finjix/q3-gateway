@@ -6,7 +6,7 @@ import { join } from 'node:path';
 import { buildApp } from '../dist/server/app.js';
 import { Store, day } from '../dist/server/store.js';
 import { SCALE } from '../dist/server/billing.js';
-import { encrypt, revealRequest } from '../web/secure.ts';
+import { encrypt, keyRevealRequest, revealRequest } from '../web/secure.ts';
 const c = {
   host: '10.9.168.64',
   port: 11451,
@@ -452,7 +452,83 @@ test('host, subnet, session, CSRF, role isolation and basic frontend', async (t)
   assert.equal((await req('/api/logout', user, {})).statusCode, 200);
   assert.equal((await req('/api/me', user)).json().user, null);
 });
-test('key isolation, rename, pause, block, revoke and hash-only storage', async (t) => {
+test('personal keys can be read repeatedly by their owner with session-bound encrypted responses', async (t) => {
+  const { req, key, patch, admin, user, other, db } = setup(t);
+  const a = await key(),
+    b = await key();
+  const path = '/api/keys/' + a.id + '/reveal';
+  const request = async (cookie, id = a.id) =>
+    keyRevealRequest((await req('/api/me', cookie)).json().publicKey, id);
+  const read = async () => {
+    const reveal = await request(user);
+    const result = await req(path, user, reveal.packet);
+    assert.equal(result.statusCode, 200);
+    assert.equal(result.headers['cache-control'], 'no-store');
+    assert.ok(!result.body.includes(a.secret));
+    assert.equal(reveal.read(result.json()), a.secret);
+    return result.json();
+  };
+  const first = await read();
+  const fresh = await request(user);
+  assert.throws(() => fresh.read(first));
+  assert.equal((await req(path, '', fresh.packet)).statusCode, 401);
+  assert.equal((await req(path, user, {})).statusCode, 400);
+  const otherSession = 'q3_sid=' + db.login(info('member'));
+  assert.equal((await req(path, otherSession, fresh.packet)).statusCode, 400);
+  assert.equal((await req(path, user, (await request(user, b.id)).packet)).statusCode, 400);
+  for (const who of [other, admin])
+    assert.equal((await req(path, who, (await request(who)).packet)).statusCode, 404);
+  await patch('keys/' + a.id, user, { state: 'paused' });
+  await read();
+  await patch('keys/' + a.id, admin, { state: 'paused' });
+  assert.equal((await req(path, user, fresh.packet)).statusCode, 404);
+  await patch('keys/' + a.id, admin, { state: 'active' });
+  await read();
+  const audit = db.all("SELECT * FROM audit WHERE action='key:reveal'");
+  assert.equal(audit.length, 3);
+  assert.ok(audit.every((row) => row.actor === 2 && row.target === a.id));
+  const list = (await req('/api/keys', user)).body;
+  assert.ok(!list.includes(a.secret) && !list.includes('secret_box') && !list.includes('digest'));
+  assert.ok(!JSON.stringify([db.all('SELECT * FROM keys'), audit]).includes(a.secret));
+  db.run('UPDATE keys SET secret_box=(SELECT secret_box FROM keys WHERE id=?) WHERE id=?', b.id, a.id);
+  assert.equal((await req(path, user, fresh.packet)).statusCode, 409);
+  await patch('keys/' + a.id, user, { state: 'revoked' });
+  assert.equal((await req(path, user, fresh.packet)).statusCode, 404);
+  assert.equal(db.one('SELECT secret_box FROM keys WHERE id=?', a.id).secret_box, null);
+  db.run('DELETE FROM activations WHERE user_id=2');
+  assert.equal((await req(path, user, fresh.packet)).statusCode, 403);
+});
+
+test('legacy key copies are added on valid authentication and survive a restart', async (t) => {
+  const folder = mkdtempSync(join(tmpdir(), 'q3-key-reveal-'));
+  t.after(() => rmSync(folder, { recursive: true, force: true }));
+  const conf = { ...c, db: join(folder, 'gateway.sqlite') };
+  const legacy = new Store(conf);
+  legacy.login(info('member'));
+  const { id, secret } = legacy.createKey(1, 'legacy');
+  legacy.db.exec('ALTER TABLE keys DROP COLUMN secret_box');
+  legacy.db.close();
+  const { app, db, user, req } = setup(t, undefined, conf);
+  const reveal = keyRevealRequest((await req('/api/me', user)).json().publicKey, id);
+  const read = () => req('/api/keys/' + id + '/reveal', user, reveal.packet);
+  assert.equal((await read()).statusCode, 409);
+  assert.equal(db.authorize('q3-' + 'a'.repeat(43)), undefined);
+  assert.equal(db.one('SELECT secret_box FROM keys').secret_box, null);
+  assert.equal((await req('/v1/models', '', undefined, 'GET', { 'x-api-key': secret })).statusCode, 200);
+  assert.equal(reveal.read((await read()).json()), secret);
+  const box = db.one('SELECT secret_box FROM keys').secret_box;
+  assert.ok(box && !box.includes(secret));
+  assert.equal(db.authorize(secret).id, id);
+  assert.equal(db.one('SELECT secret_box FROM keys').secret_box, box);
+  await app.close();
+  const reopened = new Store(conf);
+  const sid = reopened.login(info('member'));
+  const fresh = keyRevealRequest(reopened.settings.publicKey(sid), id);
+  assert.equal(fresh.read(reopened.settings.revealPersonalKey(1, id, fresh.packet, sid)), secret);
+  reopened.db.close();
+});
+
+test('key isolation, rename, pause, block, revoke and encrypted storage', async (t) => {
   const { req, key, patch, admin, user, other, db } = setup(t);
   const a = await key(),
     b = await key();
