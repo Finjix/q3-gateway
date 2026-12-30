@@ -714,6 +714,82 @@ td small {
 tbody tr:hover {
   background: var(--hover);
 }
+.memberCost button {
+  color: var(--green);
+  font-weight: 650;
+  padding-block: 6px;
+}
+.memberCost button:hover {
+  text-decoration: underline;
+  text-underline-offset: 4px;
+}
+@media (min-width: 861px) {
+  .members :is(th, td):not(:first-child) {
+    padding-inline: clamp(8px, 0.8vw, 14px);
+  }
+  .members .itemTitle b {
+    display: block;
+    white-space: normal;
+    overflow-wrap: anywhere;
+    width: clamp(110px, 9vw, 150px);
+  }
+  .members time {
+    display: block;
+    white-space: normal;
+    width: 80px;
+  }
+  .members .memberCost,
+  .members th:nth-child(n + 3):nth-child(-n + 6) {
+    text-align: right;
+  }
+  .memberCost button {
+    margin-left: auto;
+  }
+}
+@media (min-width: 861px) and (max-width: 1230px) {
+  .members,
+  .members thead,
+  .members tbody {
+    display: block;
+  }
+  .members tr {
+    display: grid;
+    grid-template-columns: minmax(140px, 1.7fr) 82px repeat(4, minmax(0, 1fr));
+    align-items: center;
+    border-top: 1px solid var(--line);
+  }
+  .members thead tr {
+    background: var(--inset);
+  }
+  .members th:nth-child(n + 7) {
+    display: none;
+  }
+  .members :is(th, td) {
+    padding: 10px;
+    border: 0;
+  }
+  .members .itemTitle b,
+  .members time {
+    width: auto;
+  }
+  .members .itemInfo,
+  .members .itemActions {
+    grid-column: span 2;
+    font-size: 12px;
+    color: var(--muted);
+    padding-top: 0;
+  }
+  .members .memberCost + .itemInfo {
+    padding-left: 22px;
+  }
+  .members .itemInfo small {
+    display: inline;
+    margin-left: 8px;
+  }
+  .members .ops {
+    justify-content: flex-end;
+  }
+}
 .ops {
   font-size: 12px;
   gap: 13px;
@@ -1104,6 +1180,16 @@ tbody tr:hover {
     grid-column: 1 / -2;
     align-self: center;
     font-size: 15px;
+  }
+  .members .itemTitle > div > div {
+    min-width: 0;
+  }
+  .members .itemInfo div {
+    text-align: right;
+  }
+  .members .memberCost button {
+    font-size: 16px;
+    padding-block: 2px;
   }
   .itemTitle .mono {
     font-size: 12px;

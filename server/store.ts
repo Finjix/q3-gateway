@@ -20,6 +20,10 @@ function calendar(now = Date.now()) {
 }
 export type Row = Record<string, any>;
 export type Viewer = { id: number; name: string; avatar: string; admin: number; verified: number };
+// Both callers bound the input rows at the next Beijing midnight.
+const periodCosts = `coalesce(sum(amount) FILTER (WHERE at>=?),0)*1.0/${SCALE} today,
+ coalesce(sum(amount) FILTER (WHERE at>=?),0)*1.0/${SCALE} week,
+ coalesce(sum(amount) FILTER (WHERE at>=?),0)*1.0/${SCALE} month`;
 const stats = `count(*) requests,coalesce(sum(input),0) input,coalesce(sum(output),0) output,coalesce(sum(read),0) read,
  coalesce(sum(write5),0) write5,coalesce(sum(write1),0) write1,
  coalesce(sum(input+output+read+write5+write1),0) tokens,coalesce(sum(amount),0)*1.0/${SCALE} cost,
@@ -244,11 +248,23 @@ export class Store {
     );
   }
   users() {
-    return this
-      .all(`SELECT u.id,u.name,u.avatar,u.admin,u.enabled,u.login,u.created,a.verified_at,k.total,r.requests,r.tokens,r.cost,r.last FROM users u
-    LEFT JOIN activations a ON a.user_id=u.id
-    LEFT JOIN (SELECT user_id,count(*) total FROM keys WHERE state!='revoked' GROUP BY user_id) k ON k.user_id=u.id
-    LEFT JOIN (SELECT user_id,max(at) last,${stats} FROM requests GROUP BY user_id) r ON r.user_id=u.id ORDER BY coalesce(r.last,u.login) DESC`);
+    const starts = calendar();
+    const today = midnight(starts.today);
+    return this.all(
+      `SELECT u.id,u.name,u.avatar,u.admin,u.enabled,u.login,u.created,a.verified_at,k.total,r.requests,r.tokens,r.last,
+        coalesce(r.today,0) todayCost,coalesce(r.week,0) weekCost,coalesce(r.month,0) monthCost,coalesce(r.cost,0) cost
+       FROM users u
+       LEFT JOIN activations a ON a.user_id=u.id
+       LEFT JOIN (SELECT user_id,count(*) total FROM keys WHERE state!='revoked' GROUP BY user_id) k ON k.user_id=u.id
+       LEFT JOIN (SELECT user_id,max(at) last,count(*) requests,
+         sum(input+output+read+write5+write1) tokens,sum(amount)*1.0/${SCALE} cost,${periodCosts}
+         FROM requests WHERE at<? GROUP BY user_id) r ON r.user_id=u.id
+       ORDER BY coalesce(r.last,u.login) DESC`,
+      today,
+      midnight(starts.week),
+      midnight(starts.month),
+      today + 86400000,
+    );
   }
   overview(uid: number | undefined, period: number) {
     const now = Date.now(),
@@ -317,10 +333,7 @@ export class Store {
       const tomorrow = today + 86400000;
       if (!csv) {
         const costs = this.one(
-          `SELECT coalesce(sum(amount) FILTER (WHERE at>=?),0)*1.0/${SCALE} today,
-                  coalesce(sum(amount) FILTER (WHERE at>=?),0)*1.0/${SCALE} week,
-                  coalesce(sum(amount) FILTER (WHERE at>=?),0)*1.0/${SCALE} month
-           ${source()} AND r.at>=? AND r.at<?`,
+          `SELECT ${periodCosts} ${source()} AND r.at>=? AND r.at<?`,
           today,
           week,
           month,

@@ -67,6 +67,13 @@ const fields: Data = {
   incomplete: '待核对',
 };
 const stateText: Data = { active: '启用中', paused: '已停用', blocked: '管理员停用', revoked: '已撤销' };
+const userCosts = [
+  ['todayCost', '今日费用', 'today'],
+  ['weekCost', '本周费用', 'week'],
+  ['monthCost', '本月费用', 'month'],
+  ['cost', '累计费用', ''],
+] as const;
+const dollars = new Intl.NumberFormat('en-US', { style: 'currency', currency: 'USD' });
 function Spinner() {
   return (
     <div className="loading">
@@ -90,7 +97,7 @@ function Table({
   headers: ReactNode[];
   children: ReactNode[];
   empty?: string;
-  layout?: 'items' | 'models';
+  layout?: 'items' | 'models' | 'members';
 }) {
   return (
     <div className="tableScroll">
@@ -294,6 +301,7 @@ export default function Dashboard({ me }: { me: Data }) {
     [warn, alert] = useState(''),
     [name, edit] = useState(''),
     [version, refresh] = useState(0),
+    [userSort, sortUsers] = useState(''),
     [search, find] = useState('');
   const admin = !!me.user.admin,
     global = ['admin', 'requests', 'allkeys', 'users', 'cost', 'settings'].includes(page),
@@ -397,6 +405,7 @@ export default function Dashboard({ me }: { me: Data }) {
         [r.name, r.owner, r.hint].join(' ').toLowerCase().includes(search.toLowerCase()),
       )
     : [];
+  if (page === 'users' && userSort) rows.sort((a, b) => b[userSort] - a[userSort]);
   const active = nav.find((v) => v[0] === page)!;
   const menu = (group: boolean) =>
     nav.slice(group ? 4 : 0, group ? nav.length : 4).map(([k, label, Icon]) => (
@@ -467,6 +476,12 @@ export default function Dashboard({ me }: { me: Data }) {
                   创建密钥
                 </button>
               )}
+              {grouped && (
+                <button className="btn" onClick={() => go('users')}>
+                  <Users size={16} />
+                  对比用户费用
+                </button>
+              )}
               {report && (
                 <a className="btn" href={'/api/report?' + qs + '&csv=1'} download>
                   <ArrowDownToLine size={16} />
@@ -508,12 +523,28 @@ export default function Dashboard({ me }: { me: Data }) {
                 <h3>
                   {keys ? '密钥列表' : '成员列表'} <small>{rows.length}</small>
                 </h3>
-                <input
-                  type="search"
-                  placeholder={keys ? (global ? '搜索密钥、用户' : '搜索密钥') : '搜索用户'}
-                  value={search}
-                  onChange={(e) => find(e.target.value)}
-                />
+                <div className="flex flex-wrap items-center gap-2">
+                  {!keys && (
+                    <select
+                      aria-label="成员排序"
+                      value={userSort}
+                      onChange={(e) => sortUsers(e.target.value)}
+                    >
+                      <option value="">最近活跃</option>
+                      {userCosts.map(([key, label]) => (
+                        <option key={key} value={key}>
+                          {label}从高到低
+                        </option>
+                      ))}
+                    </select>
+                  )}
+                  <input
+                    type="search"
+                    placeholder={keys ? (global ? '搜索密钥、用户' : '搜索密钥') : '搜索用户'}
+                    value={search}
+                    onChange={(e) => find(e.target.value)}
+                  />
+                </div>
               </div>
               {keys ? (
                 <Table
@@ -609,15 +640,12 @@ export default function Dashboard({ me }: { me: Data }) {
                 </Table>
               ) : (
                 <Table
-                  layout="items"
+                  layout="members"
                   headers={[
                     '飞书成员',
-                    '权限',
                     '状态',
-                    '密钥数',
-                    '累计请求',
-                    'Token',
-                    '费用',
+                    ...userCosts.map(([, label]) => label),
+                    '累计用量',
                     '最近活跃',
                     '操作',
                   ]}
@@ -627,26 +655,38 @@ export default function Dashboard({ me }: { me: Data }) {
                       <td className="itemTitle">
                         <div className="flex items-center gap-2">
                           <Avatar v={u} />
-                          {u.name}
-                          <small>#{u.id}</small>
+                          <div>
+                            <b>{u.name}</b>
+                            <small>
+                              {u.admin ? '管理员' : '成员'} · #{u.id}
+                            </small>
+                          </div>
                         </div>
-                      </td>
-                      <td className="itemInfo" data-label="权限">
-                        {u.admin ? '管理员' : '成员'}
                       </td>
                       <td className="itemStatus">
                         <span className={'tag ' + (u.enabled && u.verified_at ? 'active' : '')}>
                           {!u.enabled ? '已停用' : u.verified_at ? '已启用' : '待验证邀请码'}
                         </span>
+                        <small>{u.total || 0} 个密钥</small>
                       </td>
-                      <td className="itemInfo" data-label="密钥数">
-                        {u.total || 0}
+                      {userCosts.map(([key, label, period]) => (
+                        <td className="memberCost" data-label={label} key={key}>
+                          <button
+                            title={u.name + ' · ' + label + ' ' + money(u[key]) + '，查看模型明细'}
+                            onClick={() => go('cost', { user: u.id, period, group: 'model' })}
+                          >
+                            {u[key] > 0 && u[key] < 0.01 ? '<$0.01' : dollars.format(u[key])}
+                          </button>
+                        </td>
+                      ))}
+                      <td className="itemInfo" data-label="累计用量">
+                        <div>
+                          {number(u.requests)} 次请求
+                          <small>{compact(u.tokens)} Token</small>
+                        </div>
                       </td>
-                      <td data-label="累计请求">{number(u.requests)}</td>
-                      <td data-label="Token">{compact(u.tokens)}</td>
-                      <td data-label="费用">{money(u.cost)}</td>
                       <td className="itemInfo" data-label="最近活跃">
-                        {time(Math.max(u.last || 0, u.login))}
+                        <time>{time(Math.max(u.last || 0, u.login))}</time>
                       </td>
                       <td className="itemActions">
                         <div className="ops">

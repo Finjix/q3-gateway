@@ -173,6 +173,46 @@ test('Beijing calendar costs cross year boundaries and match filtered reports an
   assert.equal((await req('/api/report?group=user', user)).json().periods, undefined);
 });
 
+test('admin member costs combine all keys and follow Beijing day, Monday and month boundaries', async (t) => {
+  t.mock.timers.enable({ apis: ['Date'], now: Date.parse('2026-01-04T15:59:59Z') });
+  const { db, req, admin, user, key, patch } = setup(t);
+  const a = await key(),
+    b = await key(),
+    own = await key(admin);
+  const charge = (k, at, amount) =>
+    db.run(
+      'INSERT INTO requests(user_id,key_id,at,amount) SELECT user_id,id,?,? FROM keys WHERE id=?',
+      Date.parse(at),
+      amount,
+      k.id,
+    );
+  charge(a, '2025-12-28T15:59:59Z', SCALE);
+  charge(a, '2025-12-28T16:00:00Z', 2 * SCALE);
+  charge(b, '2025-12-31T16:00:00Z', 4 * SCALE);
+  charge(a, '2026-01-03T16:00:00Z', 8 * SCALE);
+  charge(b, '2026-01-04T15:59:59Z', 1);
+  charge(b, '2026-01-04T15:59:59Z', null);
+  charge(own, '2026-01-04T15:59:59Z', 16 * SCALE);
+  await patch('keys/' + a.id, user, { state: 'revoked' });
+  const costs = async () =>
+    (await req('/api/users', admin))
+      .json()
+      .sort((a, b) => a.id - b.id)
+      .map((u) => [u.todayCost, u.weekCost, u.monthCost, u.cost]);
+  assert.equal((await req('/api/users', user)).statusCode, 403);
+  assert.deepEqual(await costs(), [
+    [16, 16, 16, 16],
+    [8.0000000001, 14.0000000001, 12.0000000001, 15.0000000001],
+    [0, 0, 0, 0],
+  ]);
+  t.mock.timers.tick(1000);
+  assert.deepEqual(await costs(), [
+    [0, 0, 16, 16],
+    [0, 0, 12.0000000001, 15.0000000001],
+    [0, 0, 0, 0],
+  ]);
+});
+
 test('explicit reveal is encrypted for one admin session, field and settings version', async (t) => {
   const { db, admin, req, patch } = setup(t);
   const otherSession = 'q3_sid=' + db.login(info('admin'));
