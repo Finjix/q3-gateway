@@ -226,7 +226,7 @@ export default function Dashboard({ me }: { me: Data }) {
     [open, toggle] = useState(false),
     [filters, set] = useState<Data>(empty),
     [days, range] = useState(7),
-    [period, when] = useState('month');
+    [period, when] = useState('today');
   const [data, save] = useState<Data>(),
     [busy, loading] = useState(false),
     [error, err] = useState(''),
