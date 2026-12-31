@@ -593,6 +593,36 @@ test('key isolation, rename, pause, block, revoke and encrypted storage', async 
   assert.equal((await patch(path, admin, { state: 'active' })).statusCode, 409);
   assert.ok(!db.authorize(a.secret));
 });
+test('web sessions survive time and restarts, renew on page load and remain revocable', async (t) => {
+  const folder = mkdtempSync(join(tmpdir(), 'q3-sessions-'));
+  t.after(() => rmSync(folder, { recursive: true, force: true }));
+  const conf = { ...c, db: join(folder, 'gateway.sqlite') };
+  t.mock.timers.enable({ apis: ['Date'], now: Date.now() });
+  const { app, db, req, user, admin, other } = setup(t, undefined, conf);
+  // Simulate two old cookies, only one of which returns before the original deadline.
+  db.run('UPDATE sessions SET expires=? WHERE user_id IN (1,3)', Date.now() + 86400000);
+  const renewed = await req('/api/me', admin);
+  assert.equal(renewed.json().user.name, 'admin');
+  assert.equal(
+    renewed.headers['set-cookie'],
+    admin + '; Path=/api; HttpOnly; SameSite=Lax; Max-Age=34560000',
+  );
+  t.mock.timers.tick(30 * 86400000);
+  const expired = await req('/api/me', other);
+  assert.equal(expired.json().user, null);
+  assert.equal(expired.headers['set-cookie'], undefined);
+  await app.close();
+
+  const restarted = setup(t, undefined, conf);
+  assert.equal((await restarted.req('/api/me', admin)).headers['set-cookie'], renewed.headers['set-cookie']);
+  assert.equal((await restarted.req('/api/keys', other)).statusCode, 401);
+  assert.equal((await restarted.req('/api/keys', user)).statusCode, 200);
+  const logout = await restarted.req('/api/logout', user, {});
+  assert.match(logout.headers['set-cookie'], /^q3_sid=; .*Max-Age=0$/);
+  assert.equal((await restarted.req('/api/keys', user)).statusCode, 401);
+  assert.equal((await restarted.req('/api/keys', restarted.user)).statusCode, 200);
+  await restarted.app.close();
+});
 test('last active admin cannot be removed or disabled, disabled accounts lose sessions', async (t) => {
   const { req, key, patch, user, admin, db } = setup(t);
   const k = await key();
@@ -627,6 +657,7 @@ test('device authorization binds identity to just one browser and consumes the c
   });
   const a = await req('/api/auth/start', '', {});
   assert.ok(!a.payload.includes('secret-code'));
+  assert.match(a.headers['set-cookie'], /^q3_flow=.*Max-Age=240$/);
   const cookie = a.headers['set-cookie'].split(';')[0];
   assert.equal((await req('/api/auth/poll', '', {})).statusCode, 410);
   assert.equal((await req('/api/auth/poll', cookie, {})).json().pending, true);
@@ -635,6 +666,7 @@ test('device authorization binds identity to just one browser and consumes the c
   assert.equal(b.json().pending, false);
   assert.ok(!b.payload.includes('private_user_token'));
   const session = b.headers['set-cookie'][0].split(';')[0];
+  assert.match(b.headers['set-cookie'][0], /^q3_sid=.+; .*Max-Age=34560000$/);
   assert.equal((await req('/api/me', session)).json().inviteRequired, true);
   assert.equal((await req('/api/auth/invite', session, { code: c.inviteCode })).statusCode, 200);
   assert.equal((await req('/api/me', session)).json().user.name, 'new-user');

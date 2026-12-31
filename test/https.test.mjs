@@ -153,6 +153,11 @@ test('one port serves the HTTP workbench and HTTPS inference with separate origi
     assert.equal((await send('/api/desktop/' + platform + '.zip', secure)).status, 403);
   }
   db.activate(uid, c.inviteCode);
+  const renewed = await send('/api/me', secure);
+  assert.equal(
+    renewed.headers['set-cookie'][0],
+    secure.cookie + '; Path=/api; HttpOnly; SameSite=Lax; Max-Age=34560000; Secure',
+  );
   assert.equal((await send('/api/desktop/ca.cer', { cookie })).status, 401);
   const portal = await (await fetch(insecure + '/api/me', { headers: { cookie } })).json();
   assert.equal(portal.baseUrl, address);

@@ -95,7 +95,6 @@ export function buildApp(c: Config, http: typeof fetch = fetch) {
   const sweep = setInterval(() => {
     limits.clear();
     feishu.clean();
-    db.clean();
     alerts?.flush();
   }, 60000);
   sweep.unref();
@@ -168,6 +167,8 @@ export function buildApp(c: Config, http: typeof fetch = fetch) {
   const issueCookie = (r: FastifyRequest, name: string, value: string, age: number) =>
     setCookie(cookieName(r, name), value, age) + (secure(r) ? '; Secure' : '');
   const session = (req: FastifyRequest) => cookie(req, cookieName(req, 'q3_sid'));
+  // Renew on page load within Chromium's 400-day cookie lifetime limit.
+  const sessionCookie = (req: FastifyRequest, sid: string) => issueCookie(req, 'q3_sid', sid, 400 * 86400);
   const identity = (req: FastifyRequest): Viewer => db.session(session(req)) || fail(401, '请先登录');
   function user(req: FastifyRequest): Viewer {
     const v = identity(req);
@@ -188,21 +189,23 @@ export function buildApp(c: Config, http: typeof fetch = fetch) {
   }
   const body = (req: FastifyRequest) => (req.body || {}) as Row;
   app.get('/health', async () => ({ ok: true, service: 'q3-gateway' }));
-  app.get('/api/me', async (req) => {
-    const v = db.session(session(req));
+  app.get('/api/me', async (req, reply) => {
+    const sid = session(req);
+    const v = db.session(sid);
     if (!v) return { user: null };
+    reply.header('set-cookie', sessionCookie(req, sid));
     if (!v.verified)
       return {
         user: null,
         inviteRequired: true,
         name: v.name,
         setup: db.settings.canSetup(v.id),
-        publicKey: db.settings.publicKey(session(req)),
+        publicKey: db.settings.publicKey(sid),
       };
     void upstream.refresh();
     return {
       user: v,
-      publicKey: db.settings.publicKey(session(req)),
+      publicKey: db.settings.publicKey(sid),
       baseUrl: apiUrl(),
       desktop: tls ? { url: tls.url, fingerprint: tls.ca.fingerprint256 } : undefined,
       ...upstream.info(),
@@ -260,7 +263,7 @@ export function buildApp(c: Config, http: typeof fetch = fetch) {
     if (!v.session) return { pending: true, interval: v.interval };
     db.run('DELETE FROM sessions WHERE digest=?', hash(session(req)));
     reply.header('set-cookie', [
-      issueCookie(req, 'q3_sid', v.session, 86400),
+      sessionCookie(req, v.session),
       issueCookie(req, 'q3_flow', '', 0),
     ]);
     return { pending: false };

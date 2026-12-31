@@ -58,13 +58,11 @@ export class Store {
     else if (prev.app !== c.appId || prev.tenant !== c.tenant)
       throw Error('数据库绑定的飞书应用或企业与配置不一致');
     this.settings = new Settings(this, c);
-    this.clean();
+    // Only legacy sessions have an expiry. Never revive an expired login.
+    this.run('DELETE FROM sessions WHERE expires<=?', Date.now());
   }
   recover() {
     this.run("UPDATE requests SET status='服务中断',reason='用量不完整' WHERE status='处理中'");
-  }
-  clean() {
-    this.run('DELETE FROM sessions WHERE expires<=?', Date.now());
   }
   run(sql: string, ...args: SQLInputValue[]) {
     return this.db.prepare(sql).run(...args);
@@ -112,21 +110,23 @@ export class Store {
     );
     const user = this.one('SELECT id,enabled FROM users WHERE oid=?', info.open_id)!;
     if (!user.enabled) fail(403, '账号已停用，请联系管理员');
-    this.clean();
-    this.run('INSERT INTO sessions VALUES(?,?,?)', hash(nonce), user.id, now + 86400000);
+    this.run('INSERT INTO sessions(digest,user_id) VALUES(?,?)', hash(nonce), user.id);
     return nonce;
   }
-  session(s: string) {
-    return (
-      s &&
-      (this.one(
-        `SELECT u.id,name,avatar,admin,a.verified_at IS NOT NULL AS verified FROM sessions s
-         JOIN users u ON s.user_id=u.id LEFT JOIN activations a ON a.user_id=u.id
-         WHERE s.digest=? AND s.expires>? AND u.enabled=1`,
-        hash(s),
-        Date.now(),
-      ) as Viewer | undefined)
+  session(s: string): Viewer | undefined {
+    if (!s) return;
+    const digest = hash(s);
+    const row = this.one(
+      `SELECT u.id,name,avatar,admin,a.verified_at IS NOT NULL AS verified,s.expires FROM sessions s
+       JOIN users u ON s.user_id=u.id LEFT JOIN activations a ON a.user_id=u.id
+       WHERE s.digest=? AND (s.expires IS NULL OR s.expires>?) AND u.enabled=1`,
+      digest,
+      Date.now(),
     );
+    if (!row) return;
+    const { expires, ...viewer } = row;
+    if (expires !== null) this.run('UPDATE sessions SET expires=NULL WHERE digest=?', digest);
+    return viewer as Viewer;
   }
   activate(id: number, code: unknown) {
     this.settings.verify(code);
